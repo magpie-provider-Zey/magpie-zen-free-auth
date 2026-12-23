@@ -40,10 +40,12 @@ const badContext = hits.filter((m) => {
   return typeof ctx === "number" && ctx > 1_000_000
 })
 const badTag = hits.filter((m) => {
+  // 3426 shim 不透传 tag（插件里算好的 tag 在插件配置里）；只有在响应带了 tag 时才能验
+  if (typeof m?.tag !== "string" || !m.tag) return false
   const ctx = m?.context_length ?? m?.limit?.context ?? m?.context_window
   if (!(typeof ctx === "number" && ctx > 0 && ctx < 1_000_000)) return false
   const want = `${Math.round(ctx / 1000)}K`
-  return !String(m?.tag ?? "").startsWith(want)
+  return !m.tag.startsWith(want)
 })
 const ok = hits.length >= 1 && badContext.length === 0 && badTag.length === 0
 console.log(JSON.stringify({
