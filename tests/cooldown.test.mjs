@@ -4,10 +4,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DEFAULT_MAX_COOLDOWN_MS,
   cooldownUntilFromHeaders,
+  configuredMaxCooldownMs,
   createCooldownGate,
   limitUntilFromHeaders,
   nextUtcMidnight,
+  retryAfterAgreesWith,
   retryAfterSeconds,
 } from "../cooldown.mjs";
 import plugin, { LIMIT_NOTE, limitSaid } from "../provider.mjs";
@@ -145,8 +148,12 @@ test("parses retry-after-ms, x-ratelimit-reset and duration headers", () => {
     now + 90_000,
   );
   assert.equal(
+    cooldownUntilFromHeaders(new Headers({ "x-ratelimit-reset": "2m3s" }), now),
+    now + 123_000,
+  );
+  assert.equal(
     cooldownUntilFromHeaders(new Headers({ "x-ratelimit-reset": "1h2m3s" }), now),
-    now + 3_723_000,
+    now + DEFAULT_MAX_COOLDOWN_MS,
   );
   assert.equal(limitUntilFromHeaders(new Headers({ "retry-after": "0" }), now), now + 1000);
   assert.equal(retryAfterSeconds(now + 1500, now), 2);
@@ -337,6 +344,174 @@ test("cooldown is isolated per identity and the file keeps every identity", asyn
   const saved = JSON.parse(readFileSync(file, "utf8"));
   assert.equal(saved.until, times.now + 300_000);
   assert.equal(saved.entries.public, times.now + 300_000);
+});
+
+test("非额度型 429 无 Retry-After 但带超长 x-ratelimit-reset：补出的 Retry-After 不截断也不落盘", async (t) => {
+  const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const dir = mkdtempSync(join(tmpdir(), "zen-free-cooldown-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "cooldown.json");
+  const gate = createCooldownGate({ file, now: () => now });
+  const other = JSON.stringify({
+    type: "error",
+    error: { type: "FreeUsageLimitError", message: "Tool call quota exceeded for this request" },
+  });
+  const response = await limitSaid(
+    new Response(other, {
+      status: 429,
+      headers: { "content-type": "application/json", "x-ratelimit-reset": String(Math.floor((now + 50_000_000) / 1000)) },
+    }),
+    gate,
+  );
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "50000");
+  assert.equal(gate.state().active, false);
+  assert.equal(existsSync(file), false);
+});
+
+test("回给宿主的 Retry-After 与写盘一致：retry-after-ms 超长优先于上限内 retry-after", async () => {
+  const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const gate = createCooldownGate({ file: null, now: () => now });
+  const response = await limitSaid(
+    new Response(FreeBody, {
+      status: 429,
+      headers: {
+        "content-type": "application/json",
+        "retry-after-ms": "50000000",
+        "retry-after": "120",
+      },
+    }),
+    gate,
+  );
+  assert.equal(gate.state().until, now + DEFAULT_MAX_COOLDOWN_MS);
+  assert.equal(gate.state().remainingSeconds, 900);
+  assert.equal(response.headers.get("retry-after"), "900");
+  assert.equal(retryAfterAgreesWith(new Headers({ "retry-after": "120" }), now + DEFAULT_MAX_COOLDOWN_MS, now), false);
+  assert.equal(retryAfterAgreesWith(new Headers({ "retry-after": "900" }), now + DEFAULT_MAX_COOLDOWN_MS, now), true);
+  assert.equal(retryAfterAgreesWith(new Headers({ "retry-after": "soon" }), now + DEFAULT_MAX_COOLDOWN_MS, now), true);
+  assert.equal(retryAfterAgreesWith(new Headers({}), now + DEFAULT_MAX_COOLDOWN_MS, now), false);
+});
+
+test("非额度型 429 的长 Retry-After 不截断也不落盘", async (t) => {
+  const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const dir = mkdtempSync(join(tmpdir(), "zen-free-cooldown-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "cooldown.json");
+  const gate = createCooldownGate({ file, now: () => now });
+  const other = JSON.stringify({
+    type: "error",
+    error: { type: "FreeUsageLimitError", message: "Tool call quota exceeded for this request" },
+  });
+  const response = await limitSaid(
+    new Response(other, {
+      status: 429,
+      headers: { "content-type": "application/json", "retry-after": "50000" },
+    }),
+    gate,
+  );
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "50000");
+  assert.equal(gate.state().active, false);
+  assert.equal(existsSync(file), false);
+});
+
+test("超长 Retry-After 截到上限：状态文件与回给宿主的 Retry-After 一致", async (t) => {
+  const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const dir = mkdtempSync(join(tmpdir(), "zen-free-cooldown-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "cooldown.json");
+  assert.equal(DEFAULT_MAX_COOLDOWN_MS, 900_000);
+
+  const gate = createCooldownGate({ file, now: () => now });
+  assert.equal(gate.maxCooldownMs, DEFAULT_MAX_COOLDOWN_MS);
+  const response = await limitSaid(
+    new Response(FreeBody, {
+      status: 429,
+      headers: { "content-type": "application/json", "retry-after": "50000" },
+    }),
+    gate,
+  );
+  assert.equal(response.status, 429);
+  const capped = now + DEFAULT_MAX_COOLDOWN_MS;
+  assert.equal(response.headers.get("retry-after"), "900");
+  assert.equal(gate.state().until, capped);
+  assert.equal(gate.state().remainingSeconds, 900);
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(saved.until, capped);
+  assert.equal(saved.entries.public, capped);
+  assert.equal(gate.blockedResponse().headers.get("retry-after"), "900");
+
+  assert.equal(
+    cooldownUntilFromHeaders(new Headers({ "retry-after": "50000" }), now),
+    capped,
+  );
+  assert.equal(
+    cooldownUntilFromHeaders(new Headers({ "x-ratelimit-reset": String(Math.floor((now + 50_000_000) / 1000)) }), now),
+    capped,
+  );
+  assert.equal(limitUntilFromHeaders(new Headers({ "retry-after": "50000" }), now), capped);
+});
+
+test("上限可配：options.maxCooldownMs 与环境变量 ZEN_FREE_MAX_COOLDOWN_MS", async (t) => {
+  const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const gate = createCooldownGate({ file: null, now: () => now, maxCooldownMs: 60_000 });
+  assert.equal(gate.maxCooldownMs, 60_000);
+  const response = await limitSaid(
+    new Response(FreeBody, {
+      status: 429,
+      headers: { "content-type": "application/json", "retry-after": "50000" },
+    }),
+    gate,
+  );
+  assert.equal(response.headers.get("retry-after"), "60");
+  assert.equal(gate.state().until, now + 60_000);
+
+  const previous = process.env.ZEN_FREE_MAX_COOLDOWN_MS;
+  process.env.ZEN_FREE_MAX_COOLDOWN_MS = "30000";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ZEN_FREE_MAX_COOLDOWN_MS;
+    else process.env.ZEN_FREE_MAX_COOLDOWN_MS = previous;
+  });
+  assert.equal(configuredMaxCooldownMs(), 30_000);
+  assert.equal(configuredMaxCooldownMs({ maxCooldownMs: 45_000 }), 45_000);
+  const envGate = createCooldownGate({ file: null, now: () => now });
+  assert.equal(envGate.noteLimit(new Headers({ "retry-after": "50000" })).remainingSeconds, 30);
+  assert.equal(envGate.state().until, now + 30_000);
+  const within = createCooldownGate({ file: null, now: () => now, maxCooldownMs: 600_000 });
+  assert.equal(within.noteLimit(new Headers({ "retry-after": "120" })).remainingSeconds, 120);
+  delete process.env.ZEN_FREE_MAX_COOLDOWN_MS;
+  const envWithin = createCooldownGate({ file: null, now: () => now });
+  assert.equal(envWithin.noteLimit(new Headers({ "retry-after": "120" })).remainingSeconds, 120);
+});
+
+test("插件入口把 options.maxCooldownMs 传给冷却并截断响应头与写盘", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "zen-free-cooldown-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "cooldown.json");
+  const times = { now: Date.UTC(2026, 11, 17, 12, 0, 0) };
+  const instance = await plugin.server(
+    {},
+    { baseURL: BASE_URL, cooldownFile: file, now: () => times.now, maxCooldownMs: 60_000 },
+  );
+  const loader = await instance.auth.loader(async () => ({ type: "api", key: "public" }));
+  const calls = mockFetch(
+    t,
+    () =>
+      new Response(FreeBody, {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "50000" },
+      }),
+  );
+  const first = await chatRequest(loader.fetch);
+  assert.equal(first.status, 429);
+  assert.equal(first.headers.get("retry-after"), "60");
+  assert.equal(calls.length, 1);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).until, times.now + 60_000);
+
+  const second = await chatRequest(loader.fetch);
+  assert.equal(second.status, 429);
+  assert.equal(second.headers.get("retry-after"), "60");
+  assert.equal(calls.length, 1);
 });
 
 test("legacy cooldown files (number or {until}) still load as the default identity", (t) => {

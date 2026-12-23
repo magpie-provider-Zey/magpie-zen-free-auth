@@ -6,6 +6,11 @@ const SECOND_MS = 1000;
 const DAY_MS = 24 * 60 * 60 * SECOND_MS;
 const MAX_SAVED_MS = 7 * DAY_MS;
 const MIN_COOLDOWN_MS = SECOND_MS;
+// A 429 header can name the next 00:00 UTC (tens of thousands of seconds).
+// Header-derived cooldowns are capped so one reply cannot park the account
+// for the rest of the day; the no-header fallback stays at 00:00 UTC.
+export const DEFAULT_MAX_COOLDOWN_MS = 15 * 60 * SECOND_MS;
+const MAX_COOLDOWN_ENV = "ZEN_FREE_MAX_COOLDOWN_MS";
 const UNIT_MS = { ms: 1, s: SECOND_MS, m: 60 * SECOND_MS, h: 60 * 60 * SECOND_MS, d: DAY_MS, w: 7 * DAY_MS };
 const DURATION = /^(?:\d+(?:\.\d+)?\s*(?:ms|w|d|h|m|s)\s*)+$/i;
 const DURATION_PART = /(\d+(?:\.\d+)?)\s*(ms|w|d|h|m|s)/gi;
@@ -20,6 +25,17 @@ export function defaultCooldownFile() {
 export function nextUtcMidnight(now = Date.now()) {
   const date = new Date(now);
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
+}
+
+// The cap from options.maxCooldownMs, else ZEN_FREE_MAX_COOLDOWN_MS, else 15 min.
+// Infinity means no cap (used for replies that are not recorded as a cooldown).
+export function configuredMaxCooldownMs(options = {}, env = process.env) {
+  for (const value of [options?.maxCooldownMs, env?.[MAX_COOLDOWN_ENV]]) {
+    if (value === undefined || value === null || value === "") continue;
+    const number = Number(value);
+    if (number === Infinity || (Number.isFinite(number) && number > 0)) return number;
+  }
+  return DEFAULT_MAX_COOLDOWN_MS;
 }
 
 function headerValue(headers, name) {
@@ -72,7 +88,9 @@ function headerUntil(kind, text, now) {
 
 // When a 429 FreeUsageLimitError lets the next request through: the upstream
 // header if one parses, else 00:00 UTC. Headers are checked in specificity order.
-export function cooldownUntilFromHeaders(headers, now = Date.now()) {
+// A header that reaches past maxCooldownMs is cut to now + maxCooldownMs.
+export function cooldownUntilFromHeaders(headers, now = Date.now(), options = {}) {
+  const cap = now + configuredMaxCooldownMs(options);
   const candidates = [
     ["retry-after-ms", "ms"],
     ["retry-after", "retry-after"],
@@ -86,14 +104,28 @@ export function cooldownUntilFromHeaders(headers, now = Date.now()) {
     const text = String(value).trim();
     if (!text) continue;
     const until = headerUntil(kind, text, now);
-    if (Number.isFinite(until)) return until;
+    if (Number.isFinite(until)) return Math.min(until, cap);
   }
   return nextUtcMidnight(now);
 }
 
-export function limitUntilFromHeaders(headers, now = Date.now()) {
-  const until = cooldownUntilFromHeaders(headers, now);
+export function limitUntilFromHeaders(headers, now = Date.now(), options = {}) {
+  const until = cooldownUntilFromHeaders(headers, now, options);
   return Math.max(Number.isFinite(until) ? until : 0, now + MIN_COOLDOWN_MS);
+}
+
+// Whether the reply's own Retry-After still agrees with the until that was
+// recorded (within one second, for whole-second rounding). A reply with no
+// Retry-After, or one whose Retry-After reaches past the cap (or disagrees
+// with a more specific header like retry-after-ms), gets the recorded seconds
+// written instead. An unparseable value is kept as it came.
+export function retryAfterAgreesWith(headers, until, now = Date.now()) {
+  const raw = headerValue(headers, "retry-after");
+  const text = String(raw ?? "").trim();
+  if (!text) return false;
+  const parsed = headerUntil("retry-after", text, now);
+  if (!Number.isFinite(parsed)) return true;
+  return Number.isFinite(until) && Math.abs(parsed - until) <= SECOND_MS;
 }
 
 export function retryAfterSeconds(until, now = Date.now()) {
@@ -150,6 +182,8 @@ export function createCooldownGate(options = {}) {
   const file = options.file === undefined ? defaultCooldownFile() : options.file;
   const persist = options.persist !== false && typeof file === "string" && file.length > 0;
   const identity = typeof options.identity === "string" && options.identity ? options.identity : DEFAULT_IDENTITY;
+  const maxCooldownMs = configuredMaxCooldownMs(options);
+  const capOptions = { maxCooldownMs };
   const entries = persist ? readEntries(file, clock()) : {};
   let saved = Object.keys(entries).length > 0;
   if (persist && !saved) removeFile(file);
@@ -183,7 +217,7 @@ export function createCooldownGate(options = {}) {
 
   function noteLimit(headers, at = clock(), who = identity) {
     const key = keyOf(who);
-    const next = limitUntilFromHeaders(headers, at);
+    const next = limitUntilFromHeaders(headers, at, capOptions);
     entries[key] = next;
     saved = true;
     if (persist) saveEntries(file, entries);
@@ -228,5 +262,5 @@ export function createCooldownGate(options = {}) {
     );
   }
 
-  return { identity, state, noteLimit, clear, blockedResponse };
+  return { identity, maxCooldownMs, now: clock, state, noteLimit, clear, blockedResponse };
 }

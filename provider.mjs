@@ -20,6 +20,7 @@ import { normalizeServedModelResponse } from "./echo.mjs";
 import { classifyErrorResponse } from "./errors.mjs";
 import { createCooldownGate,
   limitUntilFromHeaders,
+  retryAfterAgreesWith,
   retryAfterSeconds,
 } from "./cooldown.mjs";
 
@@ -265,11 +266,40 @@ async function readRemote(url, json, headers, callerSignal) {
   return json ? JSON.parse(text) : text;
 }
 
+// The caller's tools that carry no parameters/input_schema get an empty object
+// schema in the shape their protocol expects, so a parameterless tool is
+// sent as a schema rather than without one. A schema that is already there
+// is left as it came.
+const EMPTY_OBJECT_SCHEMA = { type: "object", properties: {} };
+function fillMissingToolSchemas(body, protocol) {
+  const fill = (definition, key) => {
+    if (!definition || typeof definition !== "object") return;
+    if (key in definition && definition[key] !== undefined && definition[key] !== null) return;
+    definition[key] = { ...EMPTY_OBJECT_SCHEMA, properties: {} };
+  };
+  for (const tool of body.tools) {
+    if (!tool || typeof tool !== "object") continue;
+    if (protocol === "chat") {
+      if ((tool.type ?? "function") === "function" && tool.function && typeof tool.function === "object") {
+        fill(tool.function, "parameters");
+      }
+    } else if (protocol === "responses") {
+      if (tool.type === "function") fill(tool, "parameters");
+    } else if (tool.type === undefined || tool.type === "custom") {
+      fill(tool, "input_schema");
+    }
+  }
+  if (protocol === "chat" && Array.isArray(body.functions)) {
+    for (const fn of body.functions) fill(fn, "parameters");
+  }
+}
+
 function normalizeTools(body, protocol) {
   if (body.tools !== undefined && !Array.isArray(body.tools)) {
     throw new Error("tools must be an array");
   }
   body.tools ??= [];
+  fillMissingToolSchemas(body, protocol);
   const nameOf = (tool) => (protocol === "chat" ? tool?.function?.name : tool?.name);
   const declared = new Set(body.tools.map(nameOf).filter((name) => typeof name === "string"));
   if (protocol === "chat" && Array.isArray(body.functions)) {
@@ -601,13 +631,24 @@ export async function limitSaid(response, cooldown) {
   const message = typeof errorObj?.message === "string" ? errorObj.message : "";
   quotaLike = /free usage limit|usage limit|Free models work in OpenCode/i.test(message);
   let remaining;
-  if (quotaLike && cooldown) {
-    remaining = cooldown.noteLimit(response.headers).remainingSeconds;
+  const clock = typeof cooldown?.now === "function" ? cooldown.now : () => Date.now();
+  const now = clock();
+  const recorded = Boolean(quotaLike && cooldown);
+  if (recorded) {
+    const note = cooldown.noteLimit(response.headers);
+    remaining = note.remainingSeconds;
   } else {
-    const now = Date.now();
-    remaining = retryAfterSeconds(limitUntilFromHeaders(response.headers, now), now);
+    // Non-quota 429s are not recorded as a cooldown and stay uncapped, as before.
+    remaining = retryAfterSeconds(limitUntilFromHeaders(response.headers, now, { maxCooldownMs: Infinity }), now);
   }
-  if (!headers.get("retry-after")?.trim()) headers.set("retry-after", String(remaining));
+  // A recorded cooldown's reply must say the same seconds that were written:
+  // a Retry-After that reaches past the cap, or disagrees with a more specific
+  // header (retry-after-ms), is replaced with the recorded seconds. A header
+  // that matches (or cannot be parsed) goes as it came.
+  const keep = recorded && retryAfterAgreesWith(headers, cooldown.state().until, now);
+  if (!headers.get("retry-after")?.trim() || (recorded && !keep)) {
+    headers.set("retry-after", String(remaining));
+  }
   if (!value) return as(text);
   const error = value?.error && typeof value.error === "object" ? value.error : value;
   if (typeof error?.message !== "string" || error.message.includes(LIMIT_NOTE)) return as(text);
@@ -818,6 +859,7 @@ async function server(_input, options = {}) {
     file: options.cooldownFile,
     now: options.now,
     persist: options.persistCooldown,
+    maxCooldownMs: options.maxCooldownMs,
   });
   const baseURL = httpURL(options.baseURL ?? DEFAULT_BASE);
   const catalogURL = httpURL(options.catalogURL ?? CATALOG);
@@ -1064,6 +1106,8 @@ async function server(_input, options = {}) {
             // order, so a caller's own headers (an agent's User-Agent,
             // x-stainless-*, ...) never mark the request as not OpenCode's.
             // Accept is fetch's own */*, after Connection, as OpenCode's is.
+            // The caller's parent-session headers go as they came, so a
+            // subagent request keeps its parent link.
             const given = request.headers;
             const session = sessionID(given, body);
             const project = _input?.project;
@@ -1085,6 +1129,10 @@ async function server(_input, options = {}) {
             headers.set("x-opencode-session-id", session);
             headers.set("x-session-affinity", session);
             headers.set("x-session-id", session);
+            for (const name of ["x-opencode-parent-session-id", "x-parent-session-id"]) {
+              const parent = given.get(name);
+              if (parent) headers.set(name, parent);
+            }
             if (protocol === "anthropic") {
               headers.set("x-api-key", "public");
               headers.set("anthropic-version", given.get("anthropic-version") || "2023-06-01");

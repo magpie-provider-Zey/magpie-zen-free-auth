@@ -22,7 +22,8 @@
 - `x-opencode-client: cli`
 - `x-opencode-project`：调用方给的或 `sha1("git-remote:" + 远端)` / `sha1("directory:" + 目录)`
 - `x-opencode-session`、`x-opencode-session-id`、`x-session-affinity`、`x-session-id`：同一对话一个 id（`ses_` + 12 位十六进制时间戳 + 14 位随机）
-- 宿主或 agent 自己的请求头不带。
+- `x-opencode-parent-session-id`、`x-parent-session-id`：调用方带了就原样转发，没带不出现
+- 宿主或 agent 自己的其余请求头不带。
 
 ## 环境块
 
@@ -34,6 +35,7 @@ OpenCode 的提示词以一段 `<env>` 结尾（`Working directory:` 行、`Work
 - agent 自己的工具（除 OpenCode 2 核心 12 名：`edit`、`glob`、`grep`、`question`、`read`、`shell`、`skill`、`subagent`、`webfetch`、`websearch`、`write`、`execute`）改名为 `fn_` + 名称 SHA-256 前 12 位；描述里的空格换 U+00A0；模型调用时改回 agent 原名。
 - DSH / omp 的 `edit`（`old_string`/`new_string`）与 `read` 以 `fn_` 名发送；被拒的描述改写为同义措辞。
 - 协议自带工具（Anthropic `web_search_20250305`、Responses `web_search`）原样。
+- 调用方工具缺 `parameters` / `input_schema` 时按协议补 `{ type: "object", properties: {} }`（chat 的 `function.parameters` 与旧式 `functions[].parameters`、Responses 的 `parameters`、Anthropic 的 `input_schema`）；已有 schema 不动。
 
 ## 模型目录与上下文
 
@@ -54,6 +56,6 @@ OpenCode 的提示词以一段 `<env>` 结尾（`Working directory:` 行、`Work
 
 ## 错误与冷却
 
-- 429 `FreeUsageLimitError` 且 message 含 `Free usage limit` / `usage limit` / `Free models work in OpenCode`（工具被拒等其他 429 不冷却） → 记冷却（`Retry-After` / `retry-after-ms` / `x-ratelimit-reset*`，缺省下一个 00:00 UTC）；冷却期内本地 429 + `Retry-After`；任何 2xx 清除。
+- 429 `FreeUsageLimitError` 且 message 含 `Free usage limit` / `usage limit` / `Free models work in OpenCode`（工具被拒等其他 429 不冷却） → 记冷却（`Retry-After` / `retry-after-ms` / `x-ratelimit-reset*` 超上限截到上限，默认 900 秒，可由 `options.maxCooldownMs` 或 `ZEN_FREE_MAX_COOLDOWN_MS` 调整；缺省下一个 00:00 UTC）；冷却期内本地 429 + `Retry-After`；任何 2xx 清除。
 - 非 2xx（429 除外）：401 `unauthorized`、402 `payment_required`、403 `forbidden`（`FreeTierError` → `free_tier_refused`）、404 `model_not_found`、426 `upgrade_required`、5xx `upstream_5xx`；保留原状态码，OpenAI 形状错误体，脱敏上游消息截断 200 字。
 - 冷却状态文件：系统临时目录，`{ until, entries: { <身份>: until } }`，兼容旧 `{ until }` 与纯数字。

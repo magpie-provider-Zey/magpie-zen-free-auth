@@ -30,6 +30,6 @@
 ## 冷却
 
 - 触发：`429 FreeUsageLimitError` 且 message 含 `Free usage limit` / `usage limit` / `Free models work in OpenCode`；工具被拒等其他 429 只补 `Retry-After`，不冷却。
-- 时长：`Retry-After` / `retry-after-ms` / `x-ratelimit-reset*`，缺省下一个 00:00 UTC；最少 1 秒。
+- 时长：`Retry-After` / `retry-after-ms` / `x-ratelimit-reset*`，缺省下一个 00:00 UTC；最少 1 秒；响应头超过上限截到上限（默认 15 分钟，`options.maxCooldownMs` 或 `ZEN_FREE_MAX_COOLDOWN_MS` 调整），写盘与回给宿主的 `Retry-After` 同截。
 - 范围：按凭据身份隔离（当前公共凭据单一身份）；持久化在系统临时目录，7 天内有效。
 - 清除：任何 2xx（200/201/202）。

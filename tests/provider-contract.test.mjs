@@ -109,3 +109,142 @@ test("configModels 保留 tag 与 free 字段", () => {
   assert.equal(cfg["x-free"].tag, "200K");
   assert.equal(cfg["x-free"].free, true);
 });
+
+function upstreamFetch(t, requestLog) {
+  const original = globalThis.fetch;
+  const list = [
+    { id: "chat-free" },
+    { id: "resp-free" },
+    { id: "msg-free" },
+  ];
+  const catalog = {
+    opencode: {
+      npm: SDK.chat,
+      models: {
+        "chat-free": { name: "Chat Free", cost: { input: 0, output: 0 }, limit: { context: 200000, output: 8192 } },
+        "resp-free": { name: "Resp Free", cost: { input: 0, output: 0 }, provider: { npm: SDK.responses }, limit: { context: 200000, output: 8192 } },
+        "msg-free": { name: "Msg Free", cost: { input: 0, output: 0 }, provider: { npm: SDK.anthropic }, limit: { context: 200000, output: 8192 } },
+      },
+    },
+  };
+  const docs = [
+    "| Model | chat-free | `https://opencode.ai/zen/v1/chat/completions` | sdk |",
+    "| Model | resp-free | `https://opencode.ai/zen/v1/responses` | sdk |",
+    "| Model | msg-free | `https://opencode.ai/zen/v1/messages` | sdk |",
+  ].join("\n");
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/models")) {
+      return new Response(JSON.stringify({ data: list }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.includes("catalog.invalid")) {
+      return new Response(JSON.stringify(catalog), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.includes("docs.invalid")) return new Response(docs, { status: 200 });
+    requestLog.push({ url, headers: new Headers(init?.headers), body: JSON.parse(String(init?.body ?? "{}")) });
+    return new Response(
+      JSON.stringify({ id: "chatcmpl-1", object: "chat.completion", model: "chat-free", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  t.after(() => { globalThis.fetch = original; });
+}
+
+async function loadedFetch(t, requestLog) {
+  upstreamFetch(t, requestLog);
+  const server = await plugin.server({}, {
+    baseURL: BASE_URL,
+    catalogURL: "https://catalog.invalid/api.json",
+    docsURL: "https://docs.invalid/models.mdx",
+    cooldownFile: null,
+  });
+  const loader = await server.auth.loader(async () => ({ type: "api", key: "public" }));
+  return loader.fetch;
+}
+
+const post = (fetchImpl, path, body, headers = {}) =>
+  fetchImpl(`${BASE_URL}/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+
+test("调用方的 parent session 头原样转发，未携带时不出现", async (t) => {
+  const requestLog = [];
+  const fetchImpl = await loadedFetch(t, requestLog);
+
+  const withParent = await post(
+    fetchImpl,
+    "chat/completions",
+    { model: "chat-free", messages: [{ role: "user", content: "hi" }], stream: false },
+    { "x-opencode-parent-session-id": "ses_parentAAA", "x-parent-session-id": "ses_parentBBB" },
+  );
+  assert.equal(withParent.status, 200);
+  const first = requestLog[0].headers;
+  assert.equal(first.get("x-opencode-parent-session-id"), "ses_parentAAA");
+  assert.equal(first.get("x-parent-session-id"), "ses_parentBBB");
+
+  const without = await post(fetchImpl, "chat/completions", {
+    model: "chat-free",
+    messages: [{ role: "user", content: "hi2" }],
+    stream: false,
+  });
+  assert.equal(without.status, 200);
+  const second = requestLog[1].headers;
+  assert.equal(second.has("x-opencode-parent-session-id"), false);
+  assert.equal(second.has("x-parent-session-id"), false);
+});
+
+test("无参数工具按协议补空 object schema，已有 schema 保留", async (t) => {
+  const requestLog = [];
+  const fetchImpl = await loadedFetch(t, requestLog);
+
+  // chat: tools[].function.parameters + legacy functions[]
+  const chat = await post(fetchImpl, "chat/completions", {
+    model: "chat-free",
+    messages: [{ role: "user", content: "hi" }],
+    stream: false,
+    tools: [
+      { type: "function", function: { name: "noargs", description: "No args" } },
+      { type: "function", function: { name: "withargs", description: "Has args", parameters: { type: "object", properties: { q: { type: "string" } }, required: ["q"] } } },
+    ],
+    functions: [{ name: "legacy_noargs", description: "Legacy no args" }],
+  });
+  assert.equal(chat.status, 200);
+  const chatTools = requestLog[0].body.tools;
+  assert.deepEqual(chatTools[0].function.parameters, { type: "object", properties: {} });
+  assert.deepEqual(chatTools[1].function.parameters, { type: "object", properties: { q: { type: "string" } }, required: ["q"] });
+  assert.deepEqual(requestLog[0].body.functions[0].parameters, { type: "object", properties: {} });
+
+  // responses: tools[].parameters at top level
+  const responses = await post(fetchImpl, "responses", {
+    model: "resp-free",
+    input: "hi",
+    stream: false,
+    tools: [
+      { type: "function", name: "noargs", description: "No args" },
+      { type: "function", name: "withargs", description: "Has args", parameters: { type: "object", properties: { q: { type: "string" } } } },
+    ],
+  });
+  assert.equal(responses.status, 200);
+  const respTools = requestLog[1].body.tools;
+  assert.deepEqual(respTools[0].parameters, { type: "object", properties: {} });
+  assert.equal(respTools[0].type, "function");
+  assert.deepEqual(respTools[1].parameters, { type: "object", properties: { q: { type: "string" } } });
+
+  // anthropic: tools[].input_schema
+  const anthropic = await post(fetchImpl, "messages", {
+    model: "msg-free",
+    messages: [{ role: "user", content: "hi" }],
+    stream: false,
+    tools: [
+      { name: "noargs", description: "No args" },
+      { name: "withargs", description: "Has args", input_schema: { type: "object", properties: { q: { type: "string" } } } },
+    ],
+  });
+  assert.equal(anthropic.status, 200);
+  const msgTools = requestLog[2].body.tools;
+  assert.deepEqual(msgTools[0].input_schema, { type: "object", properties: {} });
+  assert.equal(msgTools[0].parameters, undefined);
+  assert.deepEqual(msgTools[1].input_schema, { type: "object", properties: { q: { type: "string" } } });
+});

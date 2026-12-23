@@ -24,7 +24,7 @@
 ## 通道
 
 - 请求地址 `https://opencode.ai/inference/v1`，按模型用原生协议：Chat Completions（`/chat/completions`）、Responses（`/responses`）、Anthropic Messages（`/messages`）。
-- 请求头照 OpenCode 2.2.5 自己发给 Zen 的样子：`User-Agent: opencode/latest/<版本>/cli`（版本从 OpenCode 自己的更新接口取，6 小时一查）、`b3` / `traceparent`、`x-opencode-client: cli`、`x-opencode-project`、`x-opencode-session` / `x-opencode-session-id` / `x-session-affinity` / `x-session-id`，`Authorization: Bearer public`（Anthropic 协议用 `x-api-key: public`）。宿主或 agent 自己的请求头不带。
+- 请求头照 OpenCode 2.2.5 自己发给 Zen 的样子：`User-Agent: opencode/latest/<版本>/cli`（版本从 OpenCode 自己的更新接口取，6 小时一查）、`b3` / `traceparent`、`x-opencode-client: cli`、`x-opencode-project`、`x-opencode-session` / `x-opencode-session-id` / `x-session-affinity` / `x-session-id`，`Authorization: Bearer public`（Anthropic 协议用 `x-api-key: public`）。调用方自带的 `x-opencode-parent-session-id` 与 `x-parent-session-id` 原样转发，其余宿主或 agent 自己的请求头不带。
 - 流式请求带 `stream_options.include_usage`；非流式请求在插件内把上游 SSE 合成为普通 JSON。
 
 ## 登录
@@ -69,7 +69,7 @@
 
 ## 429 冷却
 
-Zen 回 `429 FreeUsageLimitError` 且消息像额度耗尽时，插件按响应头（`Retry-After`、`retry-after-ms`、`x-ratelimit-reset`、`x-ratelimit-reset-requests`）或下一个 00:00 UTC 记录冷却；没有 `Retry-After` 的回复会补一个。冷却期内后续请求本地直接回 `429 FreeUsageLimitError` + `Retry-After`，不发给 Zen；任何 2xx 清除冷却。冷却状态按凭据身份隔离写入系统临时目录，重启宿主仍有效；旧格式（单值 `until`）仍可读。不像额度耗尽的 429（例如工具被拒）只补 `Retry-After`，不冷却账号。
+Zen 回 `429 FreeUsageLimitError` 且消息像额度耗尽时，插件按响应头（`Retry-After`、`retry-after-ms`、`x-ratelimit-reset`、`x-ratelimit-reset-requests`）或下一个 00:00 UTC 记录冷却；没有 `Retry-After` 的回复会补一个。响应头给出的时间长于上限时截到上限（默认 15 分钟，可用环境变量 `ZEN_FREE_MAX_COOLDOWN_MS` 调整，单位毫秒），写盘与回给宿主的 `Retry-After` 取同一个值；没有响应头时仍到下一个 00:00 UTC。冷却期内后续请求本地直接回 `429 FreeUsageLimitError` + `Retry-After`，不发给 Zen；任何 2xx 清除冷却。冷却状态按凭据身份隔离写入系统临时目录，重启宿主仍有效；旧格式（单值 `until`）仍可读。不像额度耗尽的 429（例如工具被拒）只补 `Retry-After`，不冷却账号。
 
 ## 错误分类
 
@@ -79,6 +79,7 @@ Zen 回 `429 FreeUsageLimitError` 且消息像额度耗尽时，插件按响应�
 
 - Zen 免费层只接受带工具的请求：自动补 OpenCode 2 的五个核心工具（`edit`、`glob`、`grep`、`read`、`shell`，标注为不可用）。
 - agent 自己的工具（除 OpenCode 2 的 12 个核心名外）一律以 `fn_` + 名称 SHA-256 前 12 位发给 Zen，描述里的空格换成不换行空格；模型调用时再改回 agent 的原名。
+- 调用方的工具没带 `parameters`（Anthropic 为 `input_schema`）时，按协议补 `{ type: "object", properties: {} }`；已带 schema 的原样保留。
 - DSH / omp 的 `edit` / `read` 以 `fn_` 名称加原参数发送；被拒的描述改写为同义措辞。
 - 系统消息里没有 OpenCode 环境块（`<env>` + `Working directory:`）时自动补一份；不写固定占位目录。
 - 流被上游提前关闭时：已说过内容且没有未完成工具调用按普通回答收尾；否则报错写明回复 id 与已收到多少。
