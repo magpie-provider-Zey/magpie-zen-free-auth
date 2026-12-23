@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## 0.1.36-local.20261223-r2 — 2026-12-23 模型名按标准对齐
+
+按模型命名标准（先看指纹、公开 id 去厂商前缀带版本、显示名含公开 id 字母数字串）改名：
+
+- 公开 id：`deepseek-v4.1-flash-free` → `deepseek-v4.1-flash-1214`（模型实验室指纹 run `03e0d9c9-83e2-465c-82fe-4cf182ffc788`，`decision=scored`，概率 0.9991，3/3 样本）；显示名 `DeepSeek V4.1 Flash 1214`（去掉 Free，free 由 `free: true` 标示）。其余没指纹的模型不改名。
+- 映射分离：`PUBLIC_IDS` / `PUBLIC_NAMES` / `publicIdOf` / `apiIdOf`（`models.mjs`）；`api.id` 留上游 raw id，`body.model` 转发前改回 raw；请求发公开 id、raw 别名或 `api.id` 都认；2xx JSON/SSE 回显归一到公开 id。
+- 显示名规则：`displayNameFor` 在目录名缺公开 id 字母数字串时补 `(公开 id)`（`flint-v1.1-free` 目录名 `Flint 1.1 Free` 缺 `v`，改为 `Flint V1.1 Free`），避免前端 `rawId()` 把 id 当小字追加。
+- 检查加严：`scripts/check.mjs` 增「显示名含公开 id 字母数字串」「公开 id 纯 slug 无厂商前缀」「PUBLIC_IDS 的 api.id=raw 且 apiIdOf 互通」「bootstrap 模型按公开 id 出现在 config 表」；测试同步更新。
+- 文档：README 模型表与兜底表说明、docs/protocol.md、AGENTS.md 同步。
+
+验证：`node --test` 59/59；`node scripts/check.mjs` CHECK_OK；`node scripts/doctor.mjs` ok。
+
+未验证：改名后的 3426 实机显示与本仓库 `--live` 探测（部署重载后另跑）。
+
 ## 0.1.36-local.20261223-r1 — 2026-12-23 私有 fork 首版
 
 基线：`@magpie-community/opencode-zen-free-auth` 0.1.36（上游 `magpie-community/plugins` packages/zen-free）+ 0.1.36→local 补丁（cooldown / echo / models 1M·K / README）。

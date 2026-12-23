@@ -35,19 +35,19 @@
 
 目录从 Zen 的 `/models`、OpenCode 的 `api.json` 与协议文档三处实时发现，带 10 分钟缓存与 single-flight：缓存期内 0 次上游请求；并发请求共享一次发现；发现失败时保留上一次成功目录（last-good），不写缓存；从未成功过才用离线兜底表。
 
-离线兜底表（公开 id = 上游 id，未改名）：
+离线兜底表（公开 id 经模型实验室指纹核定后改名，上游 raw id 留在 `api.id` 并作为请求别名继续可用）：
 
 | 公开 id | 显示名 | 上下文 | 标签 | 能力 |
 |---|---|---|---|---|
 | `big-pickle` | Big Pickle | 200,000 | `200K` | 文本 · 思考 |
 | `mimo-v2.6-flash-free` | MiMo-V2.6-Flash Free | 200,000 | `200K` | 文本 + 图/音/视频 · 思考 |
-| `deepseek-v4.1-flash-free` | DeepSeek V4.1 Flash 1214 Free | 258,624 | `259K` | 文本 + 图片 · 思考（low / high / max） |
+| `deepseek-v4.1-flash-1214` | DeepSeek V4.1 Flash 1214 | 258,624 | `259K` | 文本 + 图片 · 思考（low / high / max） |
 | `iceman-free` | Iceman Free | 262,144 | `262K` | 文本 · 思考 |
 | `nemotron-3.5-super-vl-free` | Nemotron 3.5 Super VL Free | 1M | — | 文本 + 图片 · 思考（多档） |
 | `hy4-flash-free` | Hy4 flash Free | 1M | — | 文本 + 图片 · 思考（none / high） |
 | `subq-savant-1.4-free` | SubQ Savant 1.4 Free | 1M | — | 文本 + 图/pdf · 思考（low / high / max） |
 | `muse-ember-1.1-free` | Muse Ember 1.1 Free | 1M | — | 文本 + 图/视/pdf · 思考（多档） |
-| `flint-v1.1-free` | Flint 1.1 Free | 262,144 | `262K` | 文本 · 思考 |
+| `flint-v1.1-free` | Flint V1.1 Free | 262,144 | `262K` | 文本 · 思考 |
 | `nemotron-3.5-lightning-free` | Nemotron 3.5 Lightning Free | 262,144 | `262K` | 文本 · 思考 |
 
 目录以实时发现为准，兜底表只在读不到时用。Zen 列出的 `-free` 新模型即使目录与文档还没描述也会先以 Chat Completions 提供。已下线（retired）与 SystemOne 模型不列出。请求不是免费模型的 id 回 404 并列出可用免费模型；刚转免费的模型会先重查一次目录再服务（最多每分钟一次）。
@@ -56,7 +56,7 @@
 
 - 真实上下文 ≥ 1,000,000 一律写 `limit.context = 1_000_000`（前端显示 1M），不写上下文 tag。
 - < 1,000,000 保留真实值并写 `tag = Math.round(context / 1000) + "K"`；已有 tag 合并为 `K · 原tag`，不超过 16 字（码点安全截断）。
-- `deepseek-v4.1-flash-free` 的上下文取 258,624 保底（按上游真实用量取保底），标签 `259K`。
+- `deepseek-v4.1-flash-1214`（上游 `deepseek-v4.1-flash-free`）的上下文取 258,624 保底（按上游真实用量取保底），标签 `259K`。
 - 未知上下文不写 `limit`，不猜。
 
 ### 回显与流式

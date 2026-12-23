@@ -37,7 +37,7 @@ const readme = read("README.md")
 if (!readme.includes("assets/icon.svg")) fail("README.md 未引用 assets/icon.svg")
 const stale = [/\b20\d\d-\d\d-\d\d\b/, /实测/, /测试通过/, /当前/, /待上游/]
 for (const re of stale) { const m = readme.match(re); if (m) fail(`README.md 含过期文案：${m[0]}`) }
-for (const id of ["big-pickle", "deepseek-v4.1-flash-free", "iceman-free", "nemotron-3.5-super-vl-free", "hy4-flash-free", "subq-savant-1.4-free", "muse-ember-1.1-free", "flint-v1.1-free", "nemotron-3.5-lightning-free", "mimo-v2.6-flash-free"]) {
+for (const id of ["big-pickle", "deepseek-v4.1-flash-1214", "iceman-free", "nemotron-3.5-super-vl-free", "hy4-flash-free", "subq-savant-1.4-free", "muse-ember-1.1-free", "flint-v1.1-free", "nemotron-3.5-lightning-free", "mimo-v2.6-flash-free"]) {
   if (!readme.includes(id)) fail(`README.md 模型表缺 ${id}`)
 }
 
@@ -78,6 +78,9 @@ const alnum = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "")
 for (const [id, m] of Object.entries(cfgModels)) {
   if (m.id !== id) fail(`模型 ${id} id 不一致`)
   if (typeof m.name !== "string" || !m.name.trim()) fail(`模型 ${id} 缺 name`)
+  if (!alnum(m.name).includes(alnum(id))) fail(`模型 ${id} 显示名 ${m.name} 未含公开 id 字母数字（前端会追加 raw id）`)
+  if (/^(zai|zaicoding)_/.test(id)) fail(`模型 ${id} 公开 id 带厂商前缀`)
+  if (!/^[a-z0-9][a-z0-9.\-]*$/.test(id)) fail(`模型 ${id} 公开 id 不是干净 slug`)
   if (m.limit?.context >= 1_000_000) {
     if (m.limit.context !== 1_000_000) fail(`模型 ${id} >=1M 未归一`)
     if (m.tag) fail(`模型 ${id} >=1M 不应有 tag`)
@@ -89,8 +92,21 @@ for (const [id, m] of Object.entries(cfgModels)) {
   if (!m.provider?.api) fail(`config 模型 ${id} 缺 provider.api`)
 }
 for (const [id, m] of Object.entries(models.bootstrapProvider.models)) {
-  if (!cfgModels[id]) fail(`bootstrap 模型 ${id} 不在 config 表里`)
+  const publicId = models.publicIdOf(id)
+  if (!cfgModels[publicId]) fail(`bootstrap 模型 ${id}（公开 ${publicId}）不在 config 表里`)
 }
+// Renamed models: public id differs from raw; raw stays api.id and a request alias.
+for (const [rawId, publicId] of Object.entries(models.PUBLIC_IDS)) {
+  const built = models.buildModels([rawId], models.bootstrapProvider, models.bootstrapProtocols, "https://fixture.invalid/v1")[publicId]
+  if (!built) { fail(`PUBLIC_IDS ${rawId} → ${publicId} 未出现在 buildModels 结果里`); continue }
+  if (built.api?.id !== rawId) fail(`模型 ${publicId} 的 api.id 应为 raw id ${rawId}，实际 ${built.api?.id}`)
+  if (built.id !== publicId) fail(`模型 ${publicId} id 不一致`)
+  if (!alnum(built.name ?? "").includes(alnum(publicId))) fail(`模型 ${publicId} 显示名 ${built.name} 未含公开 id 字母数字`)
+  if (models.apiIdOf(publicId) !== rawId) fail(`apiIdOf(${publicId}) 应回 raw id ${rawId}`)
+  if (models.apiIdOf(rawId) !== rawId) fail(`apiIdOf(${rawId}) 应保持 ${rawId}`)
+  if (new Set(Object.values(models.PUBLIC_IDS)).size !== Object.keys(models.PUBLIC_IDS).length) fail("PUBLIC_IDS 有公开 id 重名")
+}
+if (models.PUBLIC_IDS["deepseek-v4.1-flash-free"] !== "deepseek-v4.1-flash-1214") fail("deepseek 公开 id 不是模型实验室指纹核定的 deepseek-v4.1-flash-1214")
 const merged = models.mergeModelTag("131K", "很长很长的标签名称测试")
 if (merged.length > 16) fail("mergeModelTag 超 16")
 if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(merged)) fail("mergeModelTag 产生孤立代理对")

@@ -109,20 +109,70 @@ export function mergeModelTag(contextTag, existingTag) {
   return `${prefix}${truncateTag(base, room, "…")}`;
 }
 
+// Public ids: what the catalog, the config and 2xx echoes carry. A model is
+// renamed only when a magpie model-lab fingerprint pinned its real version:
+// deepseek-v4.1-flash-free is deepseek-v4.1-flash-1214 (run
+// 03e0d9c9-83e2-465c-82fe-4cf182ffc788, probability 0.9991, 3/3 samples).
+// No fingerprint, no rename: every other free model keeps public id = raw
+// id. The raw id stays api.id (what goes upstream in body.model) and a
+// request alias, so an old id keeps working.
+export const PUBLIC_IDS = {
+  "deepseek-v4.1-flash-free": "deepseek-v4.1-flash-1214",
+};
+
+// Display names for renamed models: the name must contain the public id's
+// letters and digits (magpie's rawId() appends the id to a name that
+// doesn't), and Free is dropped — free: true is the badge (magpie-freepi
+// names its deepseek the same way). Takes precedence over the catalog's
+// name, which still says Free.
+const PUBLIC_NAMES = {
+  "deepseek-v4.1-flash-free": "DeepSeek V4.1 Flash 1214",
+  "flint-v1.1-free": "Flint V1.1 Free",
+};
+
+function alnumOf(value) {
+  return String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+// Display name must carry the public id's letters and digits, or magpie's
+// rawId() prints the id quietly beside the name. A catalog name that lacks
+// them gets the public id appended.
+export function displayNameFor(name, id) {
+  const given = typeof name === "string" && name.trim() ? name.trim() : "";
+  if (!given) return id;
+  return alnumOf(given).includes(alnumOf(id)) ? given : `${given} (${id})`;
+}
+
+export function publicIdOf(rawId) {
+  return typeof rawId === "string" && Object.hasOwn(PUBLIC_IDS, rawId) ? PUBLIC_IDS[rawId] : rawId;
+}
+
+// apiIdOf resolves any id a caller may send (public id, raw id alias, or a
+// non-renamed id) to the raw id Zen knows upstream.
+export function apiIdOf(value) {
+  if (typeof value !== "string" || !value) return value;
+  if (Object.hasOwn(PUBLIC_IDS, value)) return value;
+  for (const [rawId, publicId] of Object.entries(PUBLIC_IDS)) {
+    if (publicId === value) return rawId;
+  }
+  return value;
+}
+
 export function buildModels(ids, provider, protocols, baseURL) {
   const result = {};
-  for (const id of ids) {
-    if (typeof id !== "string" || !id || id === "__proto__") continue;
-    const raw = provider.models?.[id];
-    const model = raw ?? {};
+  for (const rawId of ids) {
+    if (typeof rawId !== "string" || !rawId || rawId === "__proto__") continue;
+    const catalogued = provider.models?.[rawId];
+    const model = catalogued ?? {};
     const protocol =
-      protocols[id] ??
-      (raw
+      protocols[rawId] ??
+      (catalogued
         ? sdkProtocol(model.provider?.npm ?? provider.npm)
-        : listedFree(id)
+        : listedFree(rawId)
           ? (sdkProtocol(provider.npm) ?? "chat")
           : undefined);
-    if (!isFree(id, model) || !Object.hasOwn(SDK, protocol)) continue;
+    if (!isFree(rawId, model) || !Object.hasOwn(SDK, protocol)) continue;
+    const id = publicIdOf(rawId);
     const input = model.modalities?.input ?? ["text"];
     const output = model.modalities?.output ?? ["text"];
     const modalities = (values) =>
@@ -132,7 +182,7 @@ export function buildModels(ids, provider, protocols, baseURL) {
     const efforts = (model.reasoning_options ?? [])
       .filter((option) => option.type === "effort")
       .flatMap((option) => option.values ?? []);
-    const floor = positiveContext(CONTEXT_FLOOR[id]);
+    const floor = positiveContext(CONTEXT_FLOOR[rawId]);
     const liveContext = positiveContext(model.limit?.context);
     const rawContext = floor !== undefined ? Math.max(liveContext ?? 0, floor) : liveContext;
     let limit;
@@ -153,8 +203,8 @@ export function buildModels(ids, provider, protocols, baseURL) {
     result[id] = {
       id,
       providerID: PROVIDER,
-      name: model.name ?? id,
-      api: { id, url: baseURL, npm: SDK[protocol] },
+      name: displayNameFor(PUBLIC_NAMES[rawId] ?? model.name ?? id, id),
+      api: { id: rawId, url: baseURL, npm: SDK[protocol] },
       ...(limit ? { limit } : {}),
       ...(tag ? { tag } : {}),
       capabilities: {

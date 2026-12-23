@@ -9,8 +9,10 @@ import {
   bootstrapProvider,
   buildModels,
   configModels,
+  apiIdOf,
   isRetired,
   parseProtocolDocs,
+  publicIdOf,
 } from "./models.mjs";
 import { collapseResponse } from "./stream.mjs";
 import { guardToolResponse } from "./tool-response.mjs";
@@ -886,7 +888,8 @@ async function server(_input, options = {}) {
       if (catalogResult.status === "fulfilled" && catalogResult.value?.opencode?.models) {
         known = Object.fromEntries(
           Object.entries(known).filter(([id]) => {
-            const model = metadata.models?.[id];
+            // known is keyed by public id; the catalog by raw id.
+            const model = metadata.models?.[id] ?? metadata.models?.[known[id]?.api?.id];
             return !model || !isRetired(model);
           }),
         );
@@ -899,9 +902,10 @@ async function server(_input, options = {}) {
     const discovered = buildModels(ids, metadata, protocols, baseURL);
     if (partial) {
       // Preserve previously verified models only while they remain in the live catalog.
-      for (const id of ids) {
-        if (!discovered[id] && !metadata.models?.[id] && !protocols[id] && known[id]) {
-          discovered[id] = known[id];
+      for (const rawId of ids) {
+        const publicId = publicIdOf(rawId);
+        if (!discovered[publicId] && !metadata.models?.[rawId] && !protocols[rawId] && known[publicId]) {
+          discovered[publicId] = known[publicId];
         }
       }
       // Not said as fallen back: Zen's own list was read, and what it
@@ -1012,13 +1016,20 @@ async function server(_input, options = {}) {
               throw new Error("Expected a JSON request object");
             const blocked = cooldown.blockedResponse();
             if (blocked) return blocked;
-            if (
-              !Object.hasOwn(known, body.model) &&
-              (!listed || Date.now() - listedAt >= RELIST_AFTER)
-            ) {
+            // known is keyed by public id. A caller may send the public id,
+            // the raw id (alias) or the api.id of a renamed model; all of
+            // them resolve to the same entry.
+            const lookup = (value) => {
+              if (typeof value !== "string" || !value) return undefined;
+              if (Object.hasOwn(known, value)) return known[value];
+              const publicId = publicIdOf(apiIdOf(value));
+              return Object.hasOwn(known, publicId) ? known[publicId] : undefined;
+            };
+            let model = lookup(body.model);
+            if (!model && (!listed || Date.now() - listedAt >= RELIST_AFTER)) {
               await cachedModels(request.signal, { refresh: true });
+              model = lookup(body.model);
             }
-            const model = Object.hasOwn(known, body.model) ? known[body.model] : undefined;
             if (!model) {
               // Zen no longer gives it free, or never did: said as a model
               // not served, so the caller sets this model aside and not the
@@ -1043,6 +1054,8 @@ async function server(_input, options = {}) {
             }
             const streaming = body.stream === true;
             body.stream = true;
+            // Upstream knows the raw id only (model.api.id).
+            if (body.model !== model.api.id) body.model = model.api.id;
             const toolPolicy = normalizeTools(body, protocol);
             addEnvironment(body, protocol);
             if (protocol === "chat")

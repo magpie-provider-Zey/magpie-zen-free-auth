@@ -40,13 +40,14 @@ OpenCode 的提示词以一段 `<env>` 结尾（`Working directory:` 行、`Work
 - 来源：Zen `/models`（实时免费模型 id）+ OpenCode `api.json`（catalog 元数据：name/cost/limit/reasoning/tool_call/interleaved/modalities/reasoning_options）+ 协议文档表。
 - 已下线（`deprecated` / `retired` / `disabled` / `deprecated_at` / `retirement_date`）与 SystemOne 模型排除。
 - 仅 `cost.input === 0 && cost.output === 0` 或 id 以 `-free` 结尾的模型提供；新 `-free` 模型无元数据时按 Chat Completions 提供。
-- 上下文：`>= 1,000,000` → `1_000_000`（无 tag）；`< 1M` 保留并写 `tag = Math.round(context/1000)+"K"`；`deepseek-v4.1-flash-free` 保底 258,624（`259K`）；tag 合并 ≤ 16 字；未知不写 `limit`。
+- 上下文：`>= 1,000,000` → `1_000_000`（无 tag）；`< 1M` 保留并写 `tag = Math.round(context/1000)+"K"`；`deepseek-v4.1-flash-1214`（raw `deepseek-v4.1-flash-free`）保底 258,624（`259K`）；tag 合并 ≤ 16 字；未知不写 `limit`。
+- 公开 id：`PUBLIC_IDS` 只收模型实验室指纹核定过的模型（如 `deepseek-v4.1-flash-free` → `deepseek-v4.1-flash-1214`）；没有指纹不改名。公开 id 去厂商前缀、带版本，`api.id` 留上游 raw id；请求可发公开 id、raw id 别名或 `api.id`，转发时 `body.model` 一律改回 raw。显示名须含公开 id 的字母数字串（`displayNameFor` 缺时补 `(公开 id)`），避免前端把 id 当小字追加。
 - 缓存：TTL 10 分钟；过期 single-flight；失败 last-good（标记 `Symbol.for("magpie.fellBack")`）不写缓存；从未成功用离线兜底表（10 个免费模型）。
 - `readRemote` 响应体上限 2 MiB。
 
 ## 回显、流式与超时
 
-- 2xx JSON/SSE：顶层 `model`、`message.model`、`response.model` 改写为请求的公开 id；嵌套字段不动。
+- 2xx JSON/SSE：顶层 `model`、`message.model`、`response.model` 改写为请求的公开 id（就是模型表里的公开 id，不是 raw）；嵌套字段不动。
 - SSE 逐帧保留分隔符（LF/CRLF）；多行 `data:` 拼接；非 JSON 透传；`reasoning_content` ↔ `reasoning` 空值桥接；chat 流缺 `[DONE]` 补齐；见到 `[DONE]` 停读并取消 reader。
 - 首包超时 60 秒 → `504 upstream_timeout`；流式空闲 300 秒 → 一条 `stream_idle_timeout` error 帧后收尾。
 - 上游提前关流：已说过内容且无未完成工具调用 → 普通回答并注明被截断；否则报错（写明回复 id 与已收量）。

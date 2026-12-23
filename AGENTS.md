@@ -29,7 +29,7 @@ npm run probe      # 默认 dry-run；node scripts/probe-live.mjs --live 才读 
 ## 不能改坏的规则
 
 1. **不碰凭据**：只用常量 `public`；不改 `~/.config/magpie/**`；不打印凭据。
-2. **上下文与 tag**：>= 1,000,000 写 `1_000_000`；< 1M 保留真实值并写 `tag = Math.round(context/1000)+"K"`；tag <= 16 字且不拆代理对；未知不写 `limit`；`deepseek-v4.1-flash-free` 保底 258,624。
+2. **上下文与 tag**：>= 1,000,000 写 `1_000_000`；< 1M 保留真实值并写 `tag = Math.round(context/1000)+"K"`；tag <= 16 字且不拆代理对；未知不写 `limit`；`deepseek-v4.1-flash-1214`（raw `deepseek-v4.1-flash-free`）保底 258,624。
 3. **回显**：仅 2xx 且只改协议已知位置的 `model`（顶层 / `message.model` / `response.model`）；SSE 逐帧保留分隔符与换行；`[DONE]` 后停读；缺 `[DONE]` 的 chat 流补齐；非 JSON 帧透传。
 4. **目录缓存**：TTL 10 分钟；过期 single-flight；失败 last-good 不写缓存；响应体上限 2 MiB；版本探测带 OpenCode UA 与 `x-opencode-client: cli`。
 5. **冷却**：只有额度型 `FreeUsageLimitError` 才记冷却；任何 2xx 清除；通过 `limitSaid` 走，不要绕过。

@@ -10,8 +10,7 @@ const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url),
 
 test("package.json 与文档一致：包名、provider、版本、图标、maxConcurrency", () => {
   assert.equal(pkg.name, "@magpie-community/opencode-zen-free-auth");
-  assert.match(pkg.version, /^0\.1\.36-local\.\d{8}-r\d+$/);
-  assert.equal(pkg.magpie.name, "OpenCode Zen Free");
+  assert.match(pkg.version, /^0\.1\.36-local\.\d{8}-r\d+$/);  assert.equal(pkg.magpie.name, "OpenCode Zen Free");
   assert.ok(pkg.magpie.icon.startsWith("data:image/"));
   assert.equal(pkg.magpie.maxConcurrency, 2);
   assert.equal(plugin.id, "opencode-zen-free");
@@ -27,8 +26,10 @@ test("default.server config 生成模型表并满足 1M / K tag / 显示名规�
   assert.equal(Object.keys(models).length, Object.keys(bootstrapProvider.models).length);
   for (const [id, m] of Object.entries(models)) {
     assert.equal(m.id, id);
-    // 显示名照官方目录原文（DeepSeek V4.1 Flash 1214 Free / Flint 1.1 Free），不按 id 改名
+    // 显示名须含公开 id 的字母数字（去标点小写后互相包含），否则前端会把 raw id 当小字追加
     assert.ok(typeof m.name === "string" && m.name.trim().length > 0, `${id} 缺 name`);
+    assert.ok(alnum(m.name).includes(alnum(id)), `${id} 显示名 ${m.name} 未含公开 id 字母数字`);
+    assert.ok(!/^(zai|zaicoding)_/.test(id), `${id} 公开 id 不应带厂商前缀`);
     assert.equal(m.free, true);
     assert.equal(m.provider.api, BASE_URL);
     if (m.limit?.context >= 1_000_000) {
@@ -38,8 +39,10 @@ test("default.server config 生成模型表并满足 1M / K tag / 显示名规�
       assert.ok(m.tag?.startsWith(`${Math.round(m.limit.context / 1000)}K`), `${id} tag ${m.tag}`);
     }
   }
-  assert.equal(models["deepseek-v4.1-flash-free"].limit.context, 258_624);
-  assert.equal(models["deepseek-v4.1-flash-free"].tag, "259K");
+  assert.equal(models["deepseek-v4.1-flash-1214"].limit.context, 258_624);
+  assert.equal(models["deepseek-v4.1-flash-1214"].tag, "259K");
+  assert.equal(models["deepseek-v4.1-flash-1214"].name, "DeepSeek V4.1 Flash 1214");
+  assert.equal(Object.hasOwn(models, "deepseek-v4.1-flash-free"), false, "公开表不应再出现旧 raw id");
   assert.equal(models["big-pickle"].tag, "200K");
   assert.equal(models["nemotron-3.5-super-vl-free"].limit.context, 1_000_000);
 });

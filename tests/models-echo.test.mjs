@@ -81,8 +81,10 @@ test("deepseek floor 258624 is kept and tagged 259K", () => {
     {},
     BASE_URL,
   );
-  assert.equal(models["deepseek-v4.1-flash-free"].limit.context, 258_624);
-  assert.equal(models["deepseek-v4.1-flash-free"].tag, "259K");
+  assert.equal(models["deepseek-v4.1-flash-1214"].limit.context, 258_624);
+  assert.equal(models["deepseek-v4.1-flash-1214"].tag, "259K");
+  assert.equal(models["deepseek-v4.1-flash-1214"].api.id, "deepseek-v4.1-flash-free");
+  assert.equal(models["deepseek-v4.1-flash-1214"].name, "DeepSeek V4.1 Flash 1214");
 });
 
 test("configModels keeps the computed tag", () => {
@@ -105,6 +107,41 @@ async function loaderFor(t) {
   const loader = await instance.auth.loader(async () => ({ type: "api", key: "public" }));
   return loader.fetch;
 }
+
+test("renamed model: public id, raw alias and api.id all forward the raw id upstream and echo the public id", async (t) => {
+  const original = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/chat/completions")) {
+      seen.push(JSON.parse(String(init.body)).model);
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl-1",
+          object: "chat.completion",
+          model: "deepseek-ai/raw-pool-label",
+          choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return original(url, init);
+  };
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  const fetchImpl = await loaderFor(t);
+  for (const requested of ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-free"]) {
+    const response = await fetchImpl(`${BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: requested, messages: [{ role: "user", content: "hi" }], stream: false }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.model, "deepseek-v4.1-flash-1214");
+  }
+  assert.deepEqual(seen, ["deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free"]);
+});
 
 test("non-streaming JSON response echoes the requested public model id", async (t) => {
   const original = globalThis.fetch;
