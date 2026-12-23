@@ -1,14 +1,68 @@
 {
   "name": "@magpie-community/opencode-zen-free-auth",
-  "version": "0.1.36",
+  "version": "0.1.36-local.20261223-r1",
   "description": "OpenCode Zen free models through the public credential, with native streaming protocols",
   "type": "module",
   "main": "./opencode.mjs",
-  "exports": { ".": "./opencode2.mjs" },
-  "files": ["index.mjs", "opencode.mjs", "opencode2.mjs", "provider.mjs", "cooldown.mjs", "echo.mjs", "models.mjs", "stream.mjs", "tool-response.mjs", "assets", "README.md", "LICENSE"],
-  "keywords": ["opencode", "opencode-plugin", "zen", "free", "magpie"],
+  "exports": {
+    ".": "./opencode2.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "opencode.mjs",
+    "opencode2.mjs",
+    "provider.mjs",
+    "cooldown.mjs",
+    "echo.mjs",
+    "errors.mjs",
+    "redact.mjs",
+    "models.mjs",
+    "stream.mjs",
+    "tool-response.mjs",
+    "assets",
+    "docs",
+    "scripts",
+    "tests",
+    "README.md",
+    "CHANGELOG.md",
+    "NOTICE.md",
+    "PROVENANCE.md",
+    "ERROR-CODES.md",
+    "AGENTS.md",
+    "LICENSE",
+    "registry-entry.json"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "magpie",
+    "magpie-plugin",
+    "provider",
+    "free",
+    "zen"
+  ],
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/magpie-community/plugins", "directory": "packages/zen-free" },
-  "scripts": { "test": "node --test" },
-  "magpie": { "name": "OpenCode Zen Free", "icon": "https://opencode.ai/favicon-v3.ico", "maxConcurrency": 2 }
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/magpie-provider-Zey/magpie-zen-free-auth.git"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "probe": "node scripts/probe-live.mjs"
+  },
+  "magpie": {
+    "name": "OpenCode Zen Free",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik9wZW5Db2RlIFplbiBGcmVlIj4NCiAgPHJlY3Qgd2lkdGg9IjEyOCIgaGVpZ2h0PSIxMjgiIHJ4PSIyOCIgZmlsbD0iIzExMTgyNyIvPg0KICA8cGF0aCBkPSJNMzYgMzhoNTZ2MTZMNTcgODBoMzV2MTRIMzZWNzhsMzUtMjZIMzZ6IiBmaWxsPSIjZmZmZmZmIi8+DQo8L3N2Zz4NCg==",
+    "maxConcurrency": 2
+  },
+  "author": "Zey0829",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "homepage": "https://github.com/magpie-provider-Zey/magpie-zen-free-auth#readme",
+  "bugs": {
+    "url": "https://github.com/magpie-provider-Zey/magpie-zen-free-auth/issues"
+  }
 }

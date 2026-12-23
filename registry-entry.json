@@ -1,0 +1,9 @@
+{
+  "package": "@magpie-community/opencode-zen-free-auth",
+  "name": "OpenCode Zen Free",
+  "providers": ["opencode-zen-free"],
+  "summary": {
+    "en": "OpenCode Zen Free for magpie: Zen free models through the public credential, native Chat Completions / Responses / Anthropic Messages protocols, live catalog with 1M/K context limits, SSE safety net and 429 cooldown.",
+    "zh": "OpenCode Zen 免费模型池：公共凭据 public，原生三种协议，实时目录与 1M/K 上下文规则，SSE 安全网与 429 冷却。"
+  }
+}

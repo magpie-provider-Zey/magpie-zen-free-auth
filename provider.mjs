@@ -15,8 +15,8 @@ import {
 import { collapseResponse } from "./stream.mjs";
 import { guardToolResponse } from "./tool-response.mjs";
 import { normalizeServedModelResponse } from "./echo.mjs";
-import {
-  createCooldownGate,
+import { classifyErrorResponse } from "./errors.mjs";
+import { createCooldownGate,
   limitUntilFromHeaders,
   retryAfterSeconds,
 } from "./cooldown.mjs";
@@ -82,6 +82,10 @@ export function userAgent(version = OPENCODE_VERSION) {
 export async function latestVersion(url, current = OPENCODE_VERSION) {
   try {
     const response = await fetch(`${url}?current=${encodeURIComponent(current)}`, {
+      headers: {
+        "user-agent": userAgent(current),
+        "x-opencode-client": "cli",
+      },
       signal: AbortSignal.timeout(3000),
       redirect: "error",
     });
@@ -230,6 +234,8 @@ function requirePublic(auth) {
   }
 }
 
+const REMOTE_BYTES = 2 * 1024 * 1024;
+
 async function readRemote(url, json, headers, callerSignal) {
   const timeout = AbortSignal.timeout(15000);
   const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
@@ -238,7 +244,23 @@ async function readRemote(url, json, headers, callerSignal) {
     await response.body?.cancel();
     throw new Error(`Model discovery returned HTTP ${response.status}`);
   }
-  return json ? response.json() : response.text();
+  if (!response.body) return json ? response.json() : response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > REMOTE_BYTES) {
+      try { await reader.cancel(); } catch {}
+      throw new Error("Model discovery response too large");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
+  return json ? JSON.parse(text) : text;
 }
 
 function normalizeTools(body, protocol) {
@@ -552,7 +574,7 @@ export const LIMIT_NOTE =
   " (OpenCode Zen's free tier gives requests it doesn't take for OpenCode's own a small allowance a day, then this 429 until 00:00 UTC, while OpenCode itself can still be served from the same address. If OpenCode still works here, Zen is telling this agent's requests apart: report the agent and its version at https://github.com/magpie-community/plugins/issues.)";
 
 export async function limitSaid(response, cooldown) {
-  if (response.status === 200) {
+  if (response.status >= 200 && response.status < 300) {
     cooldown?.clear();
     return response;
   }
@@ -563,27 +585,93 @@ export async function limitSaid(response, cooldown) {
   headers.delete("content-encoding");
   const as = (body) => new Response(body, { status: response.status, statusText: response.statusText, headers });
   if (!text.includes("FreeUsageLimitError")) return as(text);
-  // Keep Zen's body, status and headers; if its allowance is spent, remember
-  // when requests may go through again and give the client that time in
-  // Retry-After when Zen didn't say it itself.
+  // Only a genuine free-usage-limit reply starts a cooldown. A FreeUsageLimitError
+  // shaped body whose message is not about the usage limit (e.g. a tool refusal)
+  // still gets a Retry-After header for this reply, but does not block the account.
+  let quotaLike = false;
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    value = undefined;
+  }
+  const errorObj = value?.error && typeof value.error === "object" ? value.error : value;
+  const message = typeof errorObj?.message === "string" ? errorObj.message : "";
+  quotaLike = /usage limit|limit reached|allowance|quota|Free models work in OpenCode/i.test(message);
   let remaining;
-  if (cooldown) {
+  if (quotaLike && cooldown) {
     remaining = cooldown.noteLimit(response.headers).remainingSeconds;
   } else {
     const now = Date.now();
     remaining = retryAfterSeconds(limitUntilFromHeaders(response.headers, now), now);
   }
   if (!headers.get("retry-after")?.trim()) headers.set("retry-after", String(remaining));
-  let value;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return as(text);
-  }
+  if (!value) return as(text);
   const error = value?.error && typeof value.error === "object" ? value.error : value;
   if (typeof error?.message !== "string" || error.message.includes(LIMIT_NOTE)) return as(text);
   error.message += LIMIT_NOTE;
   return as(JSON.stringify(value));
+}
+
+// Stream idle timeout: if upstream sends nothing for idleMs while a streaming
+// body is being read, emit one error frame (and [DONE] for chat) and close.
+export function guardStreamIdle(response, idleMs, protocol = "chat") {
+  if (!response?.ok || !response.body || !(idleMs > 0)) return response;
+  const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (contentType !== "text/event-stream") return response;
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const reader = response.body.getReader();
+  const separator = "\n";
+  const errorPayload = JSON.stringify({
+    error: {
+      type: "upstream_timeout",
+      code: "stream_idle_timeout",
+      message: `上游 Zen 流式响应空闲超过 ${Math.round(idleMs / 1000)} 秒`,
+    },
+  });
+  const errorFrame = protocol === "chat"
+    ? `data: ${errorPayload}${separator}${separator}data: [DONE]${separator}${separator}`
+    : `event: error${separator}data: ${errorPayload}${separator}${separator}`;
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  let closed = false;
+  const stream = new ReadableStream({
+    async pull(controller) {
+      let timer;
+      const timedOut = new Promise((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), idleMs);
+        timer.unref?.();
+      });
+      try {
+        const result = await Promise.race([reader.read(), timedOut]);
+        clearTimeout(timer);
+        if (result === "timeout") {
+          try { await reader.cancel(); } catch {}
+          controller.enqueue(encoder.encode(errorFrame));
+          controller.close();
+          closed = true;
+          return;
+        }
+        if (result.done) {
+          controller.close();
+          closed = true;
+          return;
+        }
+        controller.enqueue(result.value);
+      } catch (error) {
+        clearTimeout(timer);
+        try { controller.error(error); } catch {}
+        closed = true;
+      }
+    },
+    cancel() {
+      closed = true;
+      try { reader.cancel(); } catch {}
+    },
+  });
+  return new Response(stream, { status: response.status, statusText: response.statusText, headers });
 }
 
 // OpenCode's block, said for `directory`.
@@ -740,6 +828,12 @@ async function server(_input, options = {}) {
   let protocols = { ...bootstrapProtocols };
   let listed = false;
   let listedAt = 0;
+  // Catalog cache: TTL hit returns the same rows with 0 upstream requests;
+  // a stale cache refreshes through a single in-flight discover(); failures
+  // keep the last good rows (last-good) and never write the cache.
+  const CATALOG_TTL_MS = 10 * 60 * 1000;
+  const catalog = { at: 0, rows: null };
+  let discoverFlight = null;
   // OpenCode's latest version, asked of its updater when the base is
   // Zen's own (or a versionURL is given), never from a test's fixture.
   const versionURL =
@@ -764,15 +858,15 @@ async function server(_input, options = {}) {
       "user-agent": userAgent(await currentVersion()),
       "x-opencode-client": "cli",
     };
-    const [listing, catalog, docs] = await Promise.allSettled([
+    const [listing, catalogResult, docs] = await Promise.allSettled([
       readRemote(`${baseURL}/models`, true, headers, signal),
       readRemote(catalogURL, true, undefined, signal),
       readRemote(docsURL, false, undefined, signal),
     ]);
     signal?.throwIfAborted();
     let partial = false;
-    if (catalog.status === "fulfilled" && catalog.value?.opencode?.models) {
-      metadata = catalog.value.opencode;
+    if (catalogResult.status === "fulfilled" && catalogResult.value?.opencode?.models) {
+      metadata = catalogResult.value.opencode;
     } else {
       partial = true;
     }
@@ -787,7 +881,7 @@ async function server(_input, options = {}) {
       // the last one is the offline snapshot, and a model retired since it
       // was written was offered and then answered 404 the moment it was
       // asked, as the request below finds it in no list (plugins#1883).
-      if (catalog.status === "fulfilled" && catalog.value?.opencode?.models) {
+      if (catalogResult.status === "fulfilled" && catalogResult.value?.opencode?.models) {
         known = Object.fromEntries(
           Object.entries(known).filter(([id]) => {
             const model = metadata.models?.[id];
@@ -817,7 +911,42 @@ async function server(_input, options = {}) {
     known = discovered;
     listed = true;
     listedAt = Date.now();
+    catalog.at = listedAt;
+    catalog.rows = discovered;
     return discovered;
+  }
+
+  // Cached view of discover(): TTL hit → same rows, no upstream call;
+  // stale → shared in-flight discover(); failure → last-good rows marked
+  // fellBack (never cached).
+  async function cachedModels(signal, { refresh = false } = {}) {
+    const now = Date.now();
+    if (!refresh && catalog.rows && now - catalog.at < CATALOG_TTL_MS) return catalog.rows;
+    if (discoverFlight) return discoverFlight;
+    const run = (async () => {
+      try {
+        const rows = await discover(signal);
+        if (rows && rows[Symbol.for("magpie.fellBack")]) {
+          // Discovery fell back: keep the cache timestamp untouched so the next
+          // caller retries, and expose last-good rows.
+          return catalog.rows ?? rows;
+        }
+        return rows;
+      } catch (error) {
+        if (catalog.rows) {
+          const fallback = { ...catalog.rows };
+          fallback[Symbol.for("magpie.fellBack")] = true;
+          return fallback;
+        }
+        throw error;
+      }
+    })();
+    discoverFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (discoverFlight === run) discoverFlight = null;
+    }
   }
 
   return {
@@ -935,17 +1064,49 @@ async function server(_input, options = {}) {
               if (given.get("anthropic-beta")) headers.set("anthropic-beta", given.get("anthropic-beta"));
             }
             const upstream = baseURL === DEFAULT_BASE ? OPENCODE_BASE[protocol] : baseURL;
-            const response = await fetch(`${upstream}${PATHS[protocol]}`, {
-              method: "POST",
-              headers,
-              body: JSON.stringify(body),
-              signal: request.signal,
-              redirect: "error",
-            });
-            const guarded = await guardToolResponse(await limitSaid(response, cooldown), protocol, toolPolicy, {
+            // Header timeout: the request gives up if upstream has not answered
+            // within headerTimeoutMs (default 60 s). A caller abort still wins.
+            const headerTimeoutMs = Number.isFinite(options.headerTimeoutMs) ? options.headerTimeoutMs : 60_000;
+            const headerCtrl = new AbortController();
+            const headerTimer = setTimeout(() => headerCtrl.abort(), headerTimeoutMs);
+            headerTimer.unref?.();
+            let response;
+            let timedOut = false;
+            headerCtrl.signal.addEventListener("abort", () => { timedOut = true; }, { once: true });
+            try {
+              response = await fetch(`${upstream}${PATHS[protocol]}`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(body),
+                signal: AbortSignal.any([request.signal, headerCtrl.signal]),
+                redirect: "error",
+              });
+            } catch (error) {
+              if (timedOut && !request.signal.aborted) {
+                return new Response(
+                  JSON.stringify({
+                    type: "error",
+                    error: {
+                      type: "upstream_timeout",
+                      code: "upstream_timeout",
+                      message: `上游 Zen 响应超时（等待响应头超过 ${Math.round(headerTimeoutMs / 1000)} 秒）`,
+                    },
+                  }),
+                  { status: 504, headers: { "content-type": "application/json" } },
+                );
+              }
+              throw error;
+            } finally {
+              clearTimeout(headerTimer);
+            }
+            const limited = await limitSaid(response, cooldown);
+            const classified = limited.ok || limited.status === 429 ? limited : await classifyErrorResponse(limited);
+            const guarded = await guardToolResponse(classified, protocol, toolPolicy, {
               endCutShort: streaming,
             });
-            const finalResponse = streaming ? guarded : await collapseResponse(guarded, protocol);
+            const finalResponse = streaming
+              ? guardStreamIdle(guarded, Number.isFinite(options.streamIdleMs) ? options.streamIdleMs : 300_000, protocol)
+              : await collapseResponse(guarded, protocol);
             return normalizeServedModelResponse(finalResponse, model.id);
           },
         };
@@ -956,10 +1117,10 @@ async function server(_input, options = {}) {
     },
     provider: {
       id: PROVIDER,
-      async models(provider, { auth } = {}) {
+      async models(provider, { auth, signal } = {}) {
         if (!auth) return provider.models;
         requirePublic(auth);
-        return discover();
+        return cachedModels(signal);
       },
     },
     async "chat.headers"(input, output) {

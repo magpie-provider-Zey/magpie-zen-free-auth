@@ -2,180 +2,120 @@
 
 <img src="assets/icon.svg" width="112" alt="OpenCode Zen Free">
 
-# OpenCode Zen Free
+# OpenCode Zen Free for magpie
+
+### Zen 免费模型池，公共凭据 `public`，原生三种协议（Chat Completions / Responses / Anthropic Messages）。
+
+[![version](https://img.shields.io/badge/version-0.1.36--local-111111)](CHANGELOG.md)
+[![channel](https://img.shields.io/badge/channel-OpenCode%20Zen-2f81f7)](#通道)
+[![models](https://img.shields.io/badge/models-free%20catalog-6ea8fe)](#模型目录)
+[![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
+
+<sub>私人仓库 · 仅限受邀成员使用 · 基于 <code>magpie-community/plugins</code> packages/zen-free 0.1.36 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
 
 </div>
 
-OpenCode Zen's free models in magpie and OpenCode. Provider id:
-`opencode-zen-free`.
+---
 
-Since 2026-10-13 Zen's free tier answers 403 FreeTierError ("can only be
-used from within OpenCode") to a request that isn't OpenCode's. From
-0.1.6 the plugin sends a free-model request with exactly the headers
-OpenCode sends to Zen, and a session id of OpenCode's own form. Older
-versions (0.1.1 on npm before it) get the 403: update the plugin.
+> 非官方插件，与 OpenCode / anomalyco 没有隶属或合作关系。私人仓库，请勿外传或公开分发。
 
-Since 2026-10-26 Zen's free tier answers `429 FreeUsageLimitError`
-("Free models work in OpenCode") to the User-Agent OpenCode 1.19.0 sent,
-which 0.1.6 to 0.1.15 sent on every request. From 0.1.16 the plugin
-sends OpenCode 2.0.25's headers (`opencode/latest/2.0.25/cli`, its
-session id under `x-session-affinity` and `x-session-id` too): update
-the plugin.
+把 OpenCode Zen 的免费模型接进 [magpie](https://usemagpie.ai)（同时兼容 OpenCode）。provider id：`opencode-zen-free`，包名 `@magpie-community/opencode-zen-free-auth`。
 
-From 0.1.19 a request is OpenCode 2.2.5's, header for header and in its
-order, as captured from the release binary on 2026-11-01: its
-User-Agent (`opencode/latest/2.2.5/cli`, the version kept current from
-OpenCode's own updater), its `b3` and `traceparent` trace headers, and
-its project id, `sha1("directory:" + folder)` or the repository's remote,
-where 0.1.14 to 0.1.18 sent `global`. The model list goes as OpenCode
-too, not as Bun. From 0.1.20 each protocol goes where OpenCode 2 sends
-it, the base URL models.dev's v2 catalog gives (`/inference/openai/v1`,
-`/inference/anthropic/v1`), not `/inference/v1`.
+## 通道
 
-## Install
+- 请求地址 `https://opencode.ai/inference/v1`，按模型用原生协议：Chat Completions（`/chat/completions`）、Responses（`/responses`）、Anthropic Messages（`/messages`）。
+- 请求头照 OpenCode 2.2.5 自己发给 Zen 的样子：`User-Agent: opencode/latest/<版本>/cli`（版本从 OpenCode 自己的更新接口取，6 小时一查）、`b3` / `traceparent`、`x-opencode-client: cli`、`x-opencode-project`、`x-opencode-session` / `x-opencode-session-id` / `x-session-affinity` / `x-session-id`，`Authorization: Bearer public`（Anthropic 协议用 `x-api-key: public`）。宿主或 agent 自己的请求头不带。
+- 流式请求带 `stream_options.include_usage`；非流式请求在插件内把上游 SSE 合成为普通 JSON。
+
+## 登录
+
+在密钥栏填 `public` 即可，无需个人 API Key，没有验证码，也没有账号。支持 magpie `keyless` / `single` 的宿主可直接启用；老宿主与 OpenCode 走 public-key 流程。自己的 OpenCode Key 请加到 magpie 内置的 OpenCode Zen 提供方，不归本插件管。
+
+## 模型目录
+
+目录从 Zen 的 `/models`、OpenCode 的 `api.json` 与协议文档三处实时发现，带 10 分钟缓存与 single-flight：缓存期内 0 次上游请求；并发请求共享一次发现；发现失败时保留上一次成功目录（last-good），不写缓存；从未成功过才用离线兜底表。
+
+离线兜底表（公开 id = 上游 id，未改名）：
+
+| 公开 id | 显示名 | 上下文 | 标签 | 能力 |
+|---|---|---|---|---|
+| `big-pickle` | Big Pickle | 200,000 | `200K` | 文本 · 思考 |
+| `mimo-v2.6-flash-free` | MiMo-V2.6-Flash Free | 200,000 | `200K` | 文本 + 图/音/视频 · 思考 |
+| `deepseek-v4.1-flash-free` | DeepSeek V4.1 Flash 1214 Free | 258,624 | `259K` | 文本 + 图片 · 思考（low / high / max） |
+| `iceman-free` | Iceman Free | 262,144 | `262K` | 文本 · 思考 |
+| `nemotron-3.5-super-vl-free` | Nemotron 3.5 Super VL Free | 1M | — | 文本 + 图片 · 思考（多档） |
+| `hy4-flash-free` | Hy4 flash Free | 1M | — | 文本 + 图片 · 思考（none / high） |
+| `subq-savant-1.4-free` | SubQ Savant 1.4 Free | 1M | — | 文本 + 图/pdf · 思考（low / high / max） |
+| `muse-ember-1.1-free` | Muse Ember 1.1 Free | 1M | — | 文本 + 图/视/pdf · 思考（多档） |
+| `flint-v1.1-free` | Flint 1.1 Free | 262,144 | `262K` | 文本 · 思考 |
+| `nemotron-3.5-lightning-free` | Nemotron 3.5 Lightning Free | 262,144 | `262K` | 文本 · 思考 |
+
+目录以实时发现为准，兜底表只在读不到时用。Zen 列出的 `-free` 新模型即使目录与文档还没描述也会先以 Chat Completions 提供。已下线（retired）与 SystemOne 模型不列出。请求不是免费模型的 id 回 404 并列出可用免费模型；刚转免费的模型会先重查一次目录再服务（最多每分钟一次）。
+
+### 上下文与 tag
+
+- 真实上下文 ≥ 1,000,000 一律写 `limit.context = 1_000_000`（前端显示 1M），不写上下文 tag。
+- < 1,000,000 保留真实值并写 `tag = Math.round(context / 1000) + "K"`；已有 tag 合并为 `K · 原tag`，不超过 16 字（码点安全截断）。
+- `deepseek-v4.1-flash-free` 的上下文取 258,624 保底（按上游真实用量取保底），标签 `259K`。
+- 未知上下文不写 `limit`，不猜。
+
+### 回显与流式
+
+- 所有 2xx 响应（JSON 与 SSE）把 `model` 改写为请求的公开模型 id（顶层、`message.model`、`response.model`），嵌套业务字段不动；非 2xx 原样返回。
+- SSE 逐帧处理并保留原分隔符与换行风格（LF / CRLF）；多行 `data:` 先拼接再解析；非 JSON 帧原样透传。
+- `reasoning_content` ↔ `reasoning` 只有另一边为空时补写。
+- chat 流缺 `data: [DONE]` 自动补一帧；见到 `[DONE]` 停止读取上游并取消 reader。
+- 首包超时 60 秒：上游迟迟不回响应头时返回 `504 upstream_timeout`；流式空闲超时 300 秒：补一条 `stream_idle_timeout` 错误帧后收尾。
+
+## 429 冷却
+
+Zen 回 `429 FreeUsageLimitError` 且消息像额度耗尽时，插件按响应头（`Retry-After`、`retry-after-ms`、`x-ratelimit-reset`、`x-ratelimit-reset-requests`）或下一个 00:00 UTC 记录冷却；没有 `Retry-After` 的回复会补一个。冷却期内后续请求本地直接回 `429 FreeUsageLimitError` + `Retry-After`，不发给 Zen；任何 2xx 清除冷却。冷却状态按凭据身份隔离写入系统临时目录，重启宿主仍有效；旧格式（单值 `until`）仍可读。不像额度耗尽的 429（例如工具被拒）只补 `Retry-After`，不冷却账号。
+
+## 错误分类
+
+完整表见 [ERROR-CODES.md](ERROR-CODES.md)。要点：401 `unauthorized`、402 `payment_required`、403 `forbidden`（`FreeTierError` 时 `free_tier_refused`）、404 `model_not_found`、426 `upgrade_required`、5xx `upstream_5xx`、超时 `upstream_timeout` / `stream_idle_timeout`。非 2xx（429 除外）保留原状态码，改写为 OpenAI 形状错误体，附中文提示与脱敏后的上游消息（截断 200 字）。错误与日志经 `redactText` 脱敏（Bearer / JWT / 凭据键值 / 手机号）。
+
+## 工具策略
+
+- Zen 免费层只接受带工具的请求：自动补 OpenCode 2 的五个核心工具（`edit`、`glob`、`grep`、`read`、`shell`，标注为不可用）。
+- agent 自己的工具（除 OpenCode 2 的 12 个核心名外）一律以 `fn_` + 名称 SHA-256 前 12 位发给 Zen，描述里的空格换成不换行空格；模型调用时再改回 agent 的原名。
+- DSH / omp 的 `edit` / `read` 以 `fn_` 名称加原参数发送；被拒的描述改写为同义措辞。
+- 系统消息里没有 OpenCode 环境块（`<env>` + `Working directory:`）时自动补一份；不写固定占位目录。
+- 流被上游提前关闭时：已说过内容且没有未完成工具调用按普通回答收尾；否则报错写明回复 id 与已收到多少。
+
+## 安装与测试
 
 ```sh
-magpie plugin add @magpie-community/opencode-zen-free-auth
+magpie plugin add github:magpie-provider-Zey/magpie-zen-free-auth
 magpie plugin login opencode-zen-free
+npm test           # node --test，离线单元测试
+npm run check      # 形状 / 选项 / 文档事实检查
+npm run doctor     # 离线只读体检
+npm run probe      # 默认 dry-run；--live 才读 3426 shim /v1/models
 ```
 
-## Sign in
+## 目录结构
 
-Enter `public` in the key field. No personal API key is needed.
+| 路径 | 内容 |
+|---|---|
+| `index.mjs` / `opencode.mjs` / `opencode2.mjs` | 入口（OpenCode 1.x / 2.x） |
+| `provider.mjs` | 钩子、转发、错误分类、流超时、目录发现与缓存 |
+| `models.mjs` | 模型构建、上下文 / tag 规则、离线兜底表 |
+| `echo.mjs` | 2xx 回显归一与 SSE 安全网 |
+| `cooldown.mjs` | 429 冷却（按身份隔离、持久化） |
+| `errors.mjs` | 非 2xx 错误分类与中文提示 |
+| `redact.mjs` | 错误文本脱敏 |
+| `stream.mjs` / `tool-response.mjs` | 非流式合成与工具策略 |
+| `assets/icon.svg` | 插件图标（与 `package.json` 的 data URI 同源） |
+| `docs/protocol.md` | 端点、头指纹、环境块、工具改名、错误与冷却 |
+| `scripts/` | `check.mjs`、`doctor.mjs`、`probe-live.mjs` |
+| `tests/` | 离线测试；`tests/upstream/` 为上游测试归档（不随 `node --test` 运行） |
 
-Hosts supporting magpie's `keyless` and `single` auth metadata can enable
-this public identity without a key field and offer Sign in again instead
-of another account. Older hosts and OpenCode keep the public-key flow.
-Personal keys still belong to the built-in OpenCode Zen provider.
+## 已知限制
 
-Whatever is typed in the key field, the plugin signs in with the one
-shared `public` credential: a key made under your own OpenCode account
-does nothing here, and several of them don't make several accounts. Your
-own Zen keys go in magpie's built-in OpenCode Zen provider (or OpenCode's
-`opencode` provider), which takes several keys.
-The credential is kept in OpenCode's `auth.json` or magpie's
-`plugin-auth.json`.
+- 可用性与速率由 Zen 决定，插件没有剩余额度数据。
+- 实时目录依赖 Zen `/models`、`models.opencode.ai` 与 GitHub raw（协议文档）；读不到时用上一次成功目录或离线兜底表。
 
-## Models
+## 许可
 
-The plugin discovers Zen's current free models, including their context
-windows and reasoning levels. Use `opencode-zen-free/<model>`, for example
-`opencode-zen-free/big-pickle`.
-
-Retired models and SystemOne models are excluded. The list is asked
-again each time the host lists models (magpie does this on start and every
-hour): a model Zen no longer gives free leaves it, and a new free one joins
-it. A model Zen lists as `-free` that OpenCode's catalog and docs don't
-describe yet (or can't be read) is offered too, on Chat Completions, as
-OpenCode asks a model with no package of its own. When Zen's list can't be
-read, the last list is kept, less any model OpenCode's catalog has retired
-since; before Zen's list is first read, that is a snapshot of the free
-models Zen listed when this version was made. A request for a
-model that isn't free now gets a 404 naming the free ones; one made free
-since the last list is served after the list is asked again (at most once a
-minute). Availability and rate limits are set by Zen; the plugin has no
-remaining-quota data.
-
-Context windows follow Magpie's display rules: a real context of 1,000,000 or
-more is reported as exactly 1,000,000 (so the UI shows `1M`, never `1.0M` or
-`4.2M`); a context below 1M keeps its real value and gets a K tag such as
-`200K`, `259K` or `262K`; an existing tag is merged as `K · tag` and clipped
-safely to 16 characters. Unknown context values are omitted rather than
-guessed. Every successful JSON and SSE response rewrites its echoed `model`
-field to the requested public model id, including the final usage frame.
-
-## Requests
-
-Requests go to `https://opencode.ai/inference/v1` using each model's native
-Chat Completions, Responses or Anthropic Messages API. Streaming and
-ordinary JSON replies are supported.
-
-The agent's tools are preserved. Zen's models often call OpenCode's own
-tool names; such a call is given the agent's tool whose name differs only
-in case (`bash` to `Bash`), or else only in case and `_`/`-` (`todowrite`
-to `todo_write`, `webfetch` to `web_fetch`), when exactly one does. A
-call of a tool the agent has no spelling of (`psh` beside `pwsh`, `bedit`)
-reaches the agent as the model called it, as with any other provider: the
-agent answers it with its own unknown-tool error, and the model corrects
-the name and goes on. Only a call with no name is left out, and the
-reply's text says so; a turn whose every call was left out ends as an
-ordinary answer. Tools run in the agent.
-
-Zen's free tier only answers a request that carries tools, so a request
-is sent with the five core OpenCode 2 tools the agent doesn't declare
-itself (`edit`, `glob`, `grep`, `read`, `shell`), described as not
-available. A call of one of them the agent doesn't have reaches the agent
-like any other.
-
-Zen's free tier also refuses some agents' tools outright, with `429
-FreeUsageLimitError`, the reply a spent allowance gets: a name with
-`terminal` or `run_code` in it, `ReportFindings` offered beside
-`ScheduleWakeup` as Claude Code offers them (#624), DSH's `subagent_fork`
-(#632), ZCode's workflow pairs (#693), Codex 0.167.0's `exec_command` beside
-`write_stdin` and omp's `context_notes` beside `new_context` (#2187), each
-found by bisecting a real request. Up to 0.1.34 each was renamed once it
-was found, so each agent's next new tool could be refused again, as
-Claude Code 2.1.340's requests were every time (#2233).
-
-So every tool of the agent's that isn't one of OpenCode 2's own (`edit`,
-`glob`, `grep`, `question`, `read`, `shell`, `skill`, `subagent`,
-`webfetch`, `websearch`, `write`, `execute`) goes to Zen under `fn_` and the
-first 12 hex digits of its name's SHA-256 (`Bash` goes as
-`fn_d1e9567da9a8`), the same name on every turn and the one magpie's own
-route gives it, in the agent's past calls and `tool_choice` too. A call of
-one reaches the agent under its own name. Each description goes with its
-spaces as no-break spaces (U+00A0), which the model reads the same; its
-parameters go as they came. A tool of the protocol's own (Anthropic's
-`web_search_20250305`, Responses' `web_search`) goes as it came.
-
-DSH 0.2.2's `edit` and `read` are refused by name with their own
-parameters, and the descriptions of its `edit`, `read` and `skill` are
-refused under any name (#632). Those descriptions go reworded with the
-same meaning. omp's `edit` is refused the same way as DSH's, with `path`
-where DSH's takes `file_path` (bisected 2026-11-17): what Zen reads is the
-parameter names `old_string` and `new_string`, whatever names the rest
-take. So `edit` with those two, and `read` with DSH's parameters, go under
-their `fn_` names too; the `edit` and `read` stand-ins Zen wants still go
-beside them.
-
-Zen's free tier also tells OpenCode's own requests by the environment
-block every OpenCode prompt ends with (`<env>`, a `Working directory:`
-line, `</env>`) in a system message. Another agent's request without one
-gets a small allowance a day and then `429 FreeUsageLimitError` ("Free
-models work in OpenCode") until 00:00 UTC, while OpenCode's go through.
-So a request whose system messages have no such block gets one added
-after the agent's own prompt (Anthropic `system` and Responses
-`instructions` likewise); a prompt that has one, as OpenCode's does, goes
-as it is. The block added is OpenCode's own, with the working directory
-the agent's prompt names (Codex's `<cwd>`, a `Working directory:` line,
-"the current working directory is ...") or the user's home folder when it
-names none. A fixed placeholder there is refused: since 2026-10-29 Zen
-answers `Working directory: unknown`, which 0.1.15 to 0.1.17 sent, with
-that 429 at once.
-
-That 429's message reads as the address's free allowance spent. For a
-request Zen doesn't take for OpenCode's own it isn't: OpenCode itself is
-still served from the same address meanwhile (#1661). From 0.1.31 the
-message says so, and asks for the agent and its version in an issue
-here, since such an agent's request still differs from OpenCode's
-somewhere. The status, error type and headers go as Zen sent them.
-
-When Zen answers `429 FreeUsageLimitError`, the plugin records a cooldown
-until the recovery time in Zen's headers (`Retry-After`, `retry-after-ms`,
-`x-ratelimit-reset`, `x-ratelimit-reset-requests`), or until the next
-00:00 UTC when none of them says. A reply without `Retry-After` gets one
-with the seconds left. While the cooldown is active, further requests are
-answered locally with a `429 FreeUsageLimitError` and `Retry-After` instead
-of asking Zen again; the first `200` reply or the cooldown's end clears it.
-The recovery timestamp is kept in the system temporary directory so a host
-restart keeps the cooldown; reading or writing that file failing changes
-nothing else.
-
-Now and then Zen closes a streamed Chat Completions reply before its
-`[DONE]`. When the reply has said something and no tool call of it is
-unfinished, it ends there as an ordinary answer, and its text says it was
-cut short; asking again goes on. A reply cut short with a tool call
-unfinished, with nothing said, or collapsed for a client that doesn't
-stream fails with an error naming the reply's id and how much of it came.
-An Anthropic Messages or Responses reply cut short fails too: magpie
-tells it from a whole one and, where the model can, goes on with it.
+MIT，见 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)。

@@ -183,114 +183,330 @@ export function buildModels(ids, provider, protocols, baseURL) {
 // for a listed model when the docs can't be read, so the catalog or the
 // docs being out of reach never leaves a listed free model out. Jev is a
 // SystemOne decision model, not one to chat with.
+// What each free model is asked at, from OpenCode's console docs and the live Zen list;
+// used for a listed model when the docs can't be read. Jev is a SystemOne decision
+// model, not one to chat with, so it is not listed here.
 export const bootstrapProtocols = {
   "big-pickle": "chat",
-  "deepseek-v4.1-flash-free": "chat",
-  "flint-40b-free": "chat",
-  "hy4-flash-free": "chat",
-  "iceman-free": "chat",
   "mimo-v2.6-flash-free": "chat",
-  "nemotron-3.5-lightning-free": "chat",
+  "deepseek-v4.1-flash-free": "chat",
+  "iceman-free": "chat",
   "nemotron-3.5-super-vl-free": "chat",
-  "seaglass-alpha-free": "chat",
-  "jev-1.13-free": "systemone",
+  "hy4-flash-free": "chat",
+  "subq-savant-1.4-free": "chat",
+  "muse-ember-1.1-free": "chat",
+  "flint-v1.1-free": "chat",
+  "nemotron-3.5-lightning-free": "chat"
 };
 
-// Offline metadata from OpenCode's catalog (models.opencode.ai/api.json),
-// for the free models Zen's /models listed on 2026-12-03. It is what is
-// offered before Zen's list is first read, and while it can't be: a model
-// here that Zen stops giving free is offered until then, so it is kept to
-// what Zen lists now. 0.1.32's, from 2026-10-15, still had five Zen had
-// retired since (cat-jam-free, longcat-2.5-preview-free,
-// muse-spark-1.3-contributor-free, space-bunny-free, step-5-preview-free),
-// each answered 404 the moment it was asked (plugins#1883).
+// Offline metadata from OpenCode's catalog (models.opencode.ai/api.json) for the
+// free models Zen's /models lists. Offered before Zen's list is first read and while
+// it can't be: a model here that Zen stops giving free is offered until then, so it is
+// kept to what Zen lists now.
 export const bootstrapProvider = {
-  npm: SDK.chat,
-  models: {
+  "npm": "@ai-sdk/openai-compatible",
+  "models": {
     "big-pickle": {
-      name: "Big Pickle",
-      cost: { input: 0, output: 0 },
-      limit: { context: 200000, input: 160000, output: 32000 },
-      reasoning: true,
-      tool_call: true,
-      interleaved: { field: "reasoning_content" },
-    },
-    "deepseek-v4.1-flash-free": {
-      name: "DeepSeek V4.1 Flash Free",
-      cost: { input: 0, output: 0 },
-      limit: { context: 200000, output: 32000 },
-      reasoning: true,
-      tool_call: true,
-      interleaved: { field: "reasoning_content" },
-      modalities: { input: ["text", "image"], output: ["text"] },
-      reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "high", "max"] }],
-    },
-    "flint-40b-free": {
-      name: "Flint 40B Free",
-      cost: { input: 0, output: 0 },
-      limit: { context: 262144, output: 65536 },
-      reasoning: true,
-      tool_call: true,
-      interleaved: { field: "reasoning_content" },
-      reasoning_options: [{ type: "effort", values: ["low", "medium", "high", "xhigh", "max"] }],
-    },
-    "hy4-flash-free": {
-      name: "Hy4 flash Free",
-      cost: { input: 0, output: 0 },
-      limit: { context: 1048576, input: 983040, output: 65536 },
-      reasoning: true,
-      tool_call: true,
-      modalities: { input: ["text", "image"], output: ["text"] },
-      reasoning_options: [{ type: "effort", values: ["none", "high"] }],
-    },
-    "iceman-free": {
-      name: "Iceman Free",
-      cost: { input: 0, output: 0 },
-      limit: { context: 262144, output: 131072 },
-      reasoning: true,
-      tool_call: true,
+      "name": "Big Pickle",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 200000,
+        "input": 160000,
+        "output": 32000
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "interleaved": {
+        "field": "reasoning_content"
+      },
+      "modalities": {
+        "input": [
+          "text"
+        ],
+        "output": [
+          "text"
+        ]
+      }
     },
     "mimo-v2.6-flash-free": {
-      name: "MiMo-V2.6-Flash Free",
-      cost: { input: 0, output: 0 },
-      limit: { context: 200000, output: 32000 },
-      reasoning: true,
-      tool_call: true,
-      interleaved: { field: "reasoning_content" },
-      modalities: { input: ["text", "image", "audio", "video"], output: ["text"] },
+      "name": "MiMo-V2.6-Flash Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 200000,
+        "output": 32000
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "interleaved": {
+        "field": "reasoning_content"
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "output": [
+          "text"
+        ]
+      }
     },
-    "nemotron-3.5-lightning-free": {
-      name: "Nemotron 3.5 Lightning Free",
-      cost: { input: 0, output: 0 },
-      limit: { context: 262144, output: 262144 },
-      reasoning: true,
-      tool_call: true,
-      interleaved: { field: "reasoning_content" },
+    "deepseek-v4.1-flash-free": {
+      "name": "DeepSeek V4.1 Flash 1214 Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 200000,
+        "output": 32000
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "interleaved": {
+        "field": "reasoning_content"
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "reasoning_options": [
+        {
+          "type": "toggle"
+        },
+        {
+          "type": "effort",
+          "values": [
+            "low",
+            "high",
+            "max"
+          ]
+        }
+      ]
+    },
+    "iceman-free": {
+      "name": "Iceman Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 262144,
+        "output": 131072
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "modalities": {
+        "input": [
+          "text"
+        ],
+        "output": [
+          "text"
+        ]
+      }
     },
     "nemotron-3.5-super-vl-free": {
-      name: "Nemotron 3.5 Super VL Free",
-      cost: { input: 0, output: 0 },
-      limit: { context: 1048576, input: 1048576, output: 131072 },
-      reasoning: true,
-      tool_call: true,
-      interleaved: { field: "reasoning_content" },
-      modalities: { input: ["text", "image"], output: ["text"] },
-      reasoning_options: [
-        { type: "effort", values: ["none", "minimal", "low", "medium", "high", "xhigh"] },
-      ],
+      "name": "Nemotron 3.5 Super VL Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 1048576,
+        "input": 1048576,
+        "output": 131072
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "interleaved": {
+        "field": "reasoning_content"
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "reasoning_options": [
+        {
+          "type": "effort",
+          "values": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        }
+      ]
     },
-    "seaglass-alpha-free": {
-      name: "Seaglass Alpha Free",
-      cost: { input: 0, output: 0 },
-      limit: { context: 1048576, output: 131072 },
-      reasoning: true,
-      tool_call: true,
-      interleaved: { field: "reasoning_content" },
-      reasoning_options: [
-        { type: "effort", values: ["minimal", "low", "medium", "high", "xhigh", "max"] },
-      ],
+    "hy4-flash-free": {
+      "name": "Hy4 flash Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 1048576,
+        "input": 983040,
+        "output": 65536
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "reasoning_options": [
+        {
+          "type": "effort",
+          "values": [
+            "none",
+            "high"
+          ]
+        }
+      ]
     },
-  },
+    "subq-savant-1.4-free": {
+      "name": "SubQ Savant 1.4 Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 4194304,
+        "output": 4194304
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "reasoning_options": [
+        {
+          "type": "effort",
+          "values": [
+            "low",
+            "high",
+            "max"
+          ]
+        }
+      ]
+    },
+    "muse-ember-1.1-free": {
+      "name": "Muse Ember 1.1 Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 1048576,
+        "output": 270000
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "video",
+          "pdf"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "reasoning_options": [
+        {
+          "type": "effort",
+          "values": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      ]
+    },
+    "flint-v1.1-free": {
+      "name": "Flint 1.1 Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 262144,
+        "output": 262144
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "interleaved": {
+        "field": "reasoning_content"
+      },
+      "modalities": {
+        "input": [
+          "text"
+        ],
+        "output": [
+          "text"
+        ]
+      }
+    },
+    "nemotron-3.5-lightning-free": {
+      "name": "Nemotron 3.5 Lightning Free",
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "limit": {
+        "context": 262144,
+        "output": 262144
+      },
+      "reasoning": true,
+      "tool_call": true,
+      "interleaved": {
+        "field": "reasoning_content"
+      },
+      "modalities": {
+        "input": [
+          "text"
+        ],
+        "output": [
+          "text"
+        ]
+      }
+    }
+  }
 };
 
 export function configModels(models) {

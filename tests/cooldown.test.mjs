@@ -305,3 +305,51 @@ test("429 without FreeUsageLimitError does not start a cooldown", async (t) => {
   assert.equal(direct.headers.get("retry-after"), null);
   assert.equal(gate.state().active, false);
 });
+
+test("201 and 202 responses also clear an active cooldown", async () => {
+  for (const status of [201, 202]) {
+    const gate = createCooldownGate({ file: null });
+    gate.noteLimit(new Headers({ "retry-after": "60" }));
+    assert.equal(gate.state().active, true);
+    const response = await limitSaid(new Response("ok", { status }), gate);
+    assert.equal(response.status, status);
+    assert.equal(gate.state().active, false);
+  }
+});
+
+test("cooldown is isolated per identity and the file keeps every identity", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "zen-free-cooldown-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "cooldown.json");
+  const times = { now: Date.UTC(2026, 11, 17, 12, 0, 0) };
+  const gate = createCooldownGate({ file, now: () => times.now, identity: "public" });
+  gate.noteLimit(new Headers({ "retry-after": "300" }), times.now, "public");
+  gate.noteLimit(new Headers({ "retry-after": "60" }), times.now, "other");
+  assert.equal(gate.state("public").until, times.now + 300_000);
+  assert.equal(gate.state("other").until, times.now + 60_000);
+  gate.clear("other");
+  assert.equal(gate.state("other").active, false);
+  assert.equal(gate.state("public").active, true);
+
+  const restarted = createCooldownGate({ file, now: () => times.now, identity: "public" });
+  assert.equal(restarted.state("public").until, times.now + 300_000);
+  assert.equal(restarted.state("other").active, false);
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(saved.until, times.now + 300_000);
+  assert.equal(saved.entries.public, times.now + 300_000);
+});
+
+test("legacy cooldown files (number or {until}) still load as the default identity", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "zen-free-cooldown-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  const a = join(dir, "a.json");
+  writeFileSync(a, JSON.stringify(now + 60_000), "utf8");
+  const gateA = createCooldownGate({ file: a, now: () => now });
+  assert.equal(gateA.state().until, now + 60_000);
+  const b = join(dir, "b.json");
+  writeFileSync(b, JSON.stringify({ until: now + 90_000 }), "utf8");
+  const gateB = createCooldownGate({ file: b, now: () => now });
+  assert.equal(gateB.state().until, now + 90_000);
+  assert.equal(gateB.blockedResponse().headers.get("retry-after"), "90");
+});

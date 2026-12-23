@@ -1,26 +1,51 @@
 // Rewrite the model name echoed by upstream 2xx responses to the public model
 // id the caller requested. Applies to non-streaming JSON and every SSE data
-// frame, including final usage frames, without touching other fields.
+// frame, including final usage frames, without touching other fields. SSE
+// frames keep their original separators and newline style; a chat stream
+// missing data: [DONE] gets one appended, and reading stops (reader.cancel)
+// as soon as [DONE] is seen. reasoning_content <-> reasoning are bridged only
+// when the other side is empty.
 
 function rewriteModelFields(value, target) {
   let changed = false;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (rewriteModelFields(item, target)) changed = true;
-    }
-    return changed;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (typeof value.model === "string" && value.model !== target) {
+    value.model = target;
+    changed = true;
   }
+  for (const key of ["message", "response"]) {
+    const holder = value[key];
+    if (holder && typeof holder === "object" && !Array.isArray(holder) && typeof holder.model === "string" && holder.model !== target) {
+      holder.model = target;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function bridgeReasoning(holder) {
+  if (!holder || typeof holder !== "object" || Array.isArray(holder)) return false;
+  let changed = false;
+  const rc = typeof holder.reasoning_content === "string" ? holder.reasoning_content : undefined;
+  const r = typeof holder.reasoning === "string" ? holder.reasoning : undefined;
+  if (rc && !r) { holder.reasoning = rc; changed = true; }
+  else if (r && !rc) { holder.reasoning_content = r; changed = true; }
+  return changed;
+}
+
+function bridgeReasoningInFrame(value) {
+  let changed = false;
   if (!value || typeof value !== "object") return false;
-  for (const key of Object.keys(value)) {
-    if (key === "model" && typeof value[key] === "string") {
-      if (value[key] !== target) {
-        value[key] = target;
-        changed = true;
+  if (Array.isArray(value.choices)) {
+    for (const choice of value.choices) {
+      if (choice && typeof choice === "object") {
+        if (bridgeReasoning(choice.delta)) changed = true;
+        if (bridgeReasoning(choice.message)) changed = true;
       }
-      continue;
     }
-    if (rewriteModelFields(value[key], target)) changed = true;
   }
+  if (bridgeReasoning(value.delta)) changed = true;
+  if (bridgeReasoning(value.message)) changed = true;
   return changed;
 }
 
@@ -33,17 +58,30 @@ export function rewriteModelJsonText(text, requestedModel) {
     return text;
   }
   if (!value || typeof value !== "object") return text;
-  if (!rewriteModelFields(value, requestedModel)) return text;
+  let changed = rewriteModelFields(value, requestedModel);
+  if (Array.isArray(value.choices)) {
+    for (const choice of value.choices) {
+      if (choice && typeof choice === "object" && bridgeReasoning(choice.message)) changed = true;
+    }
+  }
+  if (bridgeReasoning(value.message)) changed = true;
+  if (!changed) return text;
   return JSON.stringify(value);
 }
 
-function rewriteSseFrame(frame, requestedModel) {
+function isChatChunk(value) {
+  if (!value || typeof value !== "object") return false;
+  if (typeof value.object === "string" && value.object.includes("chat")) return true;
+  return Array.isArray(value.choices);
+}
+
+function rewriteSseFrame(frame, requestedModel, state) {
   const separatorMatch = /(\r\n\r\n|\n\n|\r\r)$/.exec(frame);
-  if (!separatorMatch) return frame;
+  if (!separatorMatch) return { frame, done: false };
   const body = frame.slice(0, frame.length - separatorMatch[0].length);
   const separator = separatorMatch[0];
-  const newline = body.includes("\r\n") ? "\r\n" : "\n";
-  const lines = body.split(/\r?\n|\r/);
+  const newline = separator.startsWith("\r\n") ? "\r\n" : separator.startsWith("\n") ? "\n" : "\r";
+  const lines = body.split(/\r\n|\n|\r/);
   const dataLines = [];
   let firstDataIndex = -1;
   for (let i = 0; i < lines.length; i += 1) {
@@ -53,54 +91,104 @@ function rewriteSseFrame(frame, requestedModel) {
     if (content.startsWith(" ")) content = content.slice(1);
     dataLines.push(content);
   }
-  if (firstDataIndex < 0) return frame;
+  if (firstDataIndex < 0) return { frame, done: false };
   const payload = dataLines.join("\n");
-  if (!payload.trim() || payload.trim() === "[DONE]") return frame;
+  if (!payload.trim()) return { frame, done: false };
+  if (payload.trim() === "[DONE]") return { frame, done: true };
   let value;
   try {
     value = JSON.parse(payload);
   } catch {
-    return frame;
+    return { frame, done: false };
   }
-  if (!value || typeof value !== "object" || !rewriteModelFields(value, requestedModel)) return frame;
+  if (!value || typeof value !== "object") return { frame, done: false };
+  if (state && isChatChunk(value)) state.chat = true;
+  let changed = rewriteModelFields(value, requestedModel);
+  if (bridgeReasoningInFrame(value)) changed = true;
+  if (!changed) return { frame, done: false };
   const replacement = lines.slice(0, firstDataIndex);
   replacement.push(`data: ${JSON.stringify(value)}`);
   for (let i = firstDataIndex + 1; i < lines.length; i += 1) {
     if (!lines[i].startsWith("data:")) replacement.push(lines[i]);
   }
-  return replacement.join(newline) + separator;
+  return { frame: replacement.join(newline) + separator, done: false };
 }
 
 function normalizeSseBody(body, requestedModel) {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = "";
-  function processFrame(frame) {
-    return rewriteSseFrame(frame, requestedModel);
+  const state = { chat: false, sawDone: false, newline: "\n" };
+  const reader = body.getReader();
+  let cancelled = false;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    try { reader.cancel().catch(() => {}); } catch {}
+  };
+  function emitFrame(frame, controller, final) {
+    const res = rewriteSseFrame(frame, requestedModel, state);
+    if (res.done) {
+      state.sawDone = true;
+      const sep = /(\r\n\r\n|\n\n|\r\r)$/.exec(frame);
+      if (sep && sep[0].startsWith("\r\n")) state.newline = "\r\n";
+      controller.enqueue(encoder.encode(res.frame));
+      cancel();
+      return;
+    }
+    controller.enqueue(encoder.encode(res.frame));
+    if (final && state.chat && !state.sawDone) {
+      state.sawDone = true;
+      controller.enqueue(encoder.encode(`data: [DONE]${state.newline}${state.newline}`));
+    }
   }
-  return body.pipeThrough(
-    new TransformStream({
-      transform(chunk, controller) {
-        buffer += decoder.decode(chunk, { stream: true });
+  return new ReadableStream({
+    async pull(controller) {
+      try {
         for (;;) {
-          const match = /(\r\n\r\n|\n\n|\r\r)/.exec(buffer);
-          if (!match) break;
-          const end = match.index + match[0].length;
-          const frame = buffer.slice(0, end);
-          buffer = buffer.slice(end);
-          controller.enqueue(encoder.encode(processFrame(frame)));
+          const { done, value } = await reader.read();
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer) {
+              const frame = buffer;
+              buffer = "";
+              emitFrame(frame, controller, false);
+            }
+            if (state.chat && !state.sawDone) {
+              state.sawDone = true;
+              controller.enqueue(encoder.encode(`data: [DONE]${state.newline}${state.newline}`));
+            }
+            controller.close();
+            return;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          let produced = false;
+          for (;;) {
+            const match = /(\r\n\r\n|\n\n|\r\r)/.exec(buffer);
+            if (!match) break;
+            const end = match.index + match[0].length;
+            const frame = buffer.slice(0, end);
+            buffer = buffer.slice(end);
+            if (match[0].startsWith("\r\n")) state.newline = "\r\n";
+            emitFrame(frame, controller, false);
+            produced = true;
+            if (state.sawDone) {
+              controller.close();
+              return;
+            }
+          }
+          if (produced) return;
         }
-      },
-      flush(controller) {
-        buffer += decoder.decode();
-        if (buffer) controller.enqueue(encoder.encode(processFrame(buffer)));
-      },
-    }),
-  );
+      } catch (error) {
+        try { controller.error(error); } catch {}
+      }
+    },
+    cancel() {
+      cancel();
+    },
+  });
 }
 
-// Normalize a 2xx response. SSE stays streaming; JSON is parsed and rewritten
-// only when a model field is present. Non-JSON/non-SSE bodies pass through.
 export async function normalizeServedModelResponse(response, requestedModel) {
   if (!response || !response.ok || !response.body || !requestedModel) return response;
   const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
