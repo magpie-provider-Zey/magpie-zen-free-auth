@@ -53,6 +53,6 @@ OpenCode 的提示词以一段 `<env>` 结尾（`Working directory:` 行、`Work
 
 ## 错误与冷却
 
-- 429 `FreeUsageLimitError` 且消息像额度耗尽 → 记冷却（`Retry-After` / `retry-after-ms` / `x-ratelimit-reset*`，缺省下一个 00:00 UTC）；冷却期内本地 429 + `Retry-After`；任何 2xx 清除。
+- 429 `FreeUsageLimitError` 且 message 含 `Free usage limit` / `usage limit` / `Free models work in OpenCode`（工具被拒等其他 429 不冷却） → 记冷却（`Retry-After` / `retry-after-ms` / `x-ratelimit-reset*`，缺省下一个 00:00 UTC）；冷却期内本地 429 + `Retry-After`；任何 2xx 清除。
 - 非 2xx（429 除外）：401 `unauthorized`、402 `payment_required`、403 `forbidden`（`FreeTierError` → `free_tier_refused`）、404 `model_not_found`、426 `upgrade_required`、5xx `upstream_5xx`；保留原状态码，OpenAI 形状错误体，脱敏上游消息截断 200 字。
 - 冷却状态文件：系统临时目录，`{ until, entries: { <身份>: until } }`，兼容旧 `{ until }` 与纯数字。

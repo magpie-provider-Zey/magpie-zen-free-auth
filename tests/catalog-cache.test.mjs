@@ -19,7 +19,7 @@ const CATALOG = {
     },
   },
 };
-const DOCS = "| `big-pickle` | `https://opencode.ai/zen/v1/chat/completions` |\n| `extra-free` | `https://opencode.ai/zen/v1/chat/completions` |\n";
+const DOCS = "| Model | big-pickle | `https://opencode.ai/zen/v1/chat/completions` | sdk |\n| Model | extra-free | `https://opencode.ai/zen/v1/chat/completions` | sdk |\n";
 
 function mockFetch(t, handler) {
   const original = globalThis.fetch;
@@ -150,4 +150,49 @@ test("latestVersion 带 OpenCode UA 与 x-opencode-client", async (t) => {
   const headers = new Headers(calls[0].init.headers);
   assert.equal(headers.get("user-agent"), "opencode/latest/2.2.5/cli");
   assert.equal(headers.get("x-opencode-client"), "cli");
+});
+
+test("两路并发发现：取消一路另一路照常成功", async (t) => {
+  mockFetch(t, async (url) => {
+    if (url.endsWith("/models")) {
+      await new Promise((r) => setTimeout(r, 25));
+      return jsonResponse({ data: [{ id: "big-pickle" }, { id: "extra-free" }] });
+    }
+    if (url.includes("catalog.invalid")) return jsonResponse(CATALOG);
+    if (url.includes("docs.invalid")) return new Response(DOCS, { status: 200 });
+    throw new Error("unexpected " + url);
+  });
+  const instance = await makeServer(t);
+  const auth = { type: "api", key: "public" };
+  const ac = new AbortController();
+  const p1 = instance.provider.models({ models: {} }, { auth, signal: ac.signal });
+  const p2 = instance.provider.models({ models: {} }, { auth });
+  ac.abort();
+  await assert.rejects(p1);
+  const rows = await p2;
+  assert.ok(rows["big-pickle"]);
+});
+
+test("未知模型重查目录走单飞（多路并发只打 1 次 /models）", async (t) => {
+  let listCalls = 0;
+  mockFetch(t, async (url) => {
+    if (url.endsWith("/models")) {
+      listCalls++;
+      await new Promise((r) => setTimeout(r, 20));
+      return jsonResponse({ data: [{ id: "big-pickle" }, { id: "extra-free" }] });
+    }
+    if (url.includes("catalog.invalid")) return jsonResponse(CATALOG);
+    if (url.includes("docs.invalid")) return new Response(DOCS, { status: 200 });
+    throw new Error("unexpected " + url);
+  });
+  const instance = await makeServer(t);
+  const loader = await instance.auth.loader(async () => ({ type: "api", key: "public" }));
+  const req = () => loader.fetch(`${BASE_URL}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "not-yet-free", messages: [{ role: "user", content: "hi" }], stream: false }),
+  });
+  const responses = await Promise.all([req(), req(), req(), req(), req()]);
+  for (const r of responses) assert.equal(r.status, 404);
+  assert.equal(listCalls, 1);
 });

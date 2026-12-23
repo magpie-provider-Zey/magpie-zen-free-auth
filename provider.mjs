@@ -597,7 +597,7 @@ export async function limitSaid(response, cooldown) {
   }
   const errorObj = value?.error && typeof value.error === "object" ? value.error : value;
   const message = typeof errorObj?.message === "string" ? errorObj.message : "";
-  quotaLike = /usage limit|limit reached|allowance|quota|Free models work in OpenCode/i.test(message);
+  quotaLike = /free usage limit|usage limit|Free models work in OpenCode/i.test(message);
   let remaining;
   if (quotaLike && cooldown) {
     remaining = cooldown.noteLimit(response.headers).remainingSeconds;
@@ -623,13 +623,15 @@ export function guardStreamIdle(response, idleMs, protocol = "chat") {
   const decoder = new TextDecoder();
   const reader = response.body.getReader();
   const separator = "\n";
-  const errorPayload = JSON.stringify({
-    error: {
-      type: "upstream_timeout",
-      code: "stream_idle_timeout",
-      message: `上游 Zen 流式响应空闲超过 ${Math.round(idleMs / 1000)} 秒`,
-    },
-  });
+  const message = `上游 Zen 流式响应空闲超过 ${Math.round(idleMs / 1000)} 秒`;
+  // Frame shapes follow tool-response.mjs failure(): chat {error:{...}},
+  // Responses stream {type:"error", code, message}, Anthropic {type:"error", error:{type:"api_error", message}}.
+  const frameValue = protocol === "anthropic"
+    ? { type: "error", error: { type: "api_error", code: "stream_idle_timeout", message } }
+    : protocol === "responses"
+      ? { type: "error", code: "stream_idle_timeout", message }
+      : { error: { type: "upstream_timeout", code: "stream_idle_timeout", message } };
+  const errorPayload = JSON.stringify(frameValue);
   const errorFrame = protocol === "chat"
     ? `data: ${errorPayload}${separator}${separator}data: [DONE]${separator}${separator}`
     : `event: error${separator}data: ${errorPayload}${separator}${separator}`;
@@ -918,35 +920,47 @@ async function server(_input, options = {}) {
 
   // Cached view of discover(): TTL hit → same rows, no upstream call;
   // stale → shared in-flight discover(); failure → last-good rows marked
-  // fellBack (never cached).
+  // fellBack (never cached). The shared flight is not bound to one caller's
+  // signal: a caller that aborts stops waiting, the flight keeps going for
+  // the others.
+  function waitAbortable(promise, signal) {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+        (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+      );
+    });
+  }
   async function cachedModels(signal, { refresh = false } = {}) {
     const now = Date.now();
     if (!refresh && catalog.rows && now - catalog.at < CATALOG_TTL_MS) return catalog.rows;
-    if (discoverFlight) return discoverFlight;
-    const run = (async () => {
-      try {
-        const rows = await discover(signal);
-        if (rows && rows[Symbol.for("magpie.fellBack")]) {
-          // Discovery fell back: keep the cache timestamp untouched so the next
-          // caller retries, and expose last-good rows.
-          return catalog.rows ?? rows;
+    if (!discoverFlight) {
+      discoverFlight = (async () => {
+        try {
+          const rows = await discover(undefined);
+          if (rows && rows[Symbol.for("magpie.fellBack")]) {
+            // Discovery fell back: keep the cache timestamp untouched so the next
+            // caller retries, and expose last-good rows.
+            return catalog.rows ?? rows;
+          }
+          return rows;
+        } catch (error) {
+          if (catalog.rows) {
+            const fallback = { ...catalog.rows };
+            fallback[Symbol.for("magpie.fellBack")] = true;
+            return fallback;
+          }
+          throw error;
+        } finally {
+          discoverFlight = null;
         }
-        return rows;
-      } catch (error) {
-        if (catalog.rows) {
-          const fallback = { ...catalog.rows };
-          fallback[Symbol.for("magpie.fellBack")] = true;
-          return fallback;
-        }
-        throw error;
-      }
-    })();
-    discoverFlight = run;
-    try {
-      return await run;
-    } finally {
-      if (discoverFlight === run) discoverFlight = null;
+      })();
     }
+    return waitAbortable(discoverFlight, signal);
   }
 
   return {
@@ -1002,7 +1016,7 @@ async function server(_input, options = {}) {
               !Object.hasOwn(known, body.model) &&
               (!listed || Date.now() - listedAt >= RELIST_AFTER)
             ) {
-              await discover(request.signal);
+              await cachedModels(request.signal, { refresh: true });
             }
             const model = Object.hasOwn(known, body.model) ? known[body.model] : undefined;
             if (!model) {

@@ -77,7 +77,7 @@ test("429 额度型触发冷却、非额度型不冷却", async (t) => {
   assert.equal(first.status, 429);
   assert.ok(Number(first.headers.get("retry-after")) >= 1);
 
-  globalThis.fetch = async () => jsonResponse({ type: "error", error: { type: "FreeUsageLimitError", message: "tool refused by name" } }, 429);
+  globalThis.fetch = async () => jsonResponse({ type: "error", error: { type: "FreeUsageLimitError", message: "Tool call quota exceeded for this request; use fewer tools" } }, 429);
   const instance2 = await plugin.server({}, { baseURL: BASE_URL, cooldownFile: join(dir, "c2.json") });
   const loader2 = await instance2.auth.loader(async () => ({ type: "api", key: "public" }));
   const toolRefused = await loader2.fetch(`${BASE_URL}/chat/completions`, {
@@ -93,4 +93,34 @@ test("429 额度型触发冷却、非额度型不冷却", async (t) => {
     body: JSON.stringify({ model: "big-pickle", messages: [{ role: "user", content: "hi" }], stream: false }),
   });
   assert.equal(again.status, 429);
+});
+test("非额度型 429（含 quota 字样但非 usage limit）不触发冷却", async () => {
+  const { createCooldownGate } = await import("../cooldown.mjs");
+  const { limitSaid } = await import("../provider.mjs");
+  const gate = createCooldownGate({ file: null });
+  const res = new Response(JSON.stringify({ type: "error", error: { type: "FreeUsageLimitError", message: "Tool call quota exceeded for this request" } }), { status: 429, headers: { "content-type": "application/json" } });
+  const out = await limitSaid(res, gate);
+  assert.equal(out.status, 429);
+  assert.equal(gate.state().active, false);
+});
+
+test("空闲超时帧按协议形状输出", async () => {
+  const { guardStreamIdle } = await import("../provider.mjs");
+  const encoder = new TextEncoder();
+  function hanging() {
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"a"}}]}\n\n')); },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }
+  for (const [protocol, check] of [
+    ["chat", (v) => v.error?.code === "stream_idle_timeout"],
+    ["responses", (v) => v.type === "error" && v.code === "stream_idle_timeout"],
+    ["anthropic", (v) => v.type === "error" && v.error?.type === "api_error"],
+  ]) {
+    const out = guardStreamIdle(hanging(), 30, protocol);
+    const text = await out.text();
+    const values = text.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).filter((d) => d.startsWith("{")).map((d) => JSON.parse(d))
+    assert.ok(values.some(check), protocol + " frame " + text)
+  }
 });
