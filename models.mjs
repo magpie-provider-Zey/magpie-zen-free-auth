@@ -65,6 +65,50 @@ const CONTEXT_FLOOR = {
   "deepseek-v4.1-flash-free": 258_624,
 };
 
+// Magpie renders >= 1,000,000 as an "M" badge. Keep that badge exact ("1M",
+// never "1.0M" or "4.2M") and give sub-million models an explicit K tag.
+export const CONTEXT_NORMALIZED_LIMIT = 1_000_000;
+export const MODEL_TAG_MAX_LENGTH = 16;
+
+function positiveContext(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.trunc(number) : undefined;
+}
+
+function contextTagOf(context) {
+  return `${Math.round(context / 1000)}K`;
+}
+
+// Cut to at most maxLength UTF-16 code units without splitting a surrogate pair.
+function truncateTag(text, maxLength, ellipsis = "") {
+  const value = String(text ?? "");
+  if (maxLength <= 0) return "";
+  if (value.length <= maxLength) return value;
+  const limit = maxLength - ellipsis.length;
+  if (limit <= 0) return ellipsis.slice(0, maxLength);
+  let out = "";
+  for (const char of value) {
+    if (out.length + char.length > limit) break;
+    out += char;
+  }
+  return `${out}${ellipsis}`;
+}
+
+// Merge a context K tag with an existing model tag, keeping at most 16 chars.
+export function mergeModelTag(contextTag, existingTag) {
+  const context = String(contextTag ?? "").trim();
+  const base = String(existingTag ?? "").trim();
+  const clip = (value, maxLength) => truncateTag(value, maxLength, value.length > maxLength ? "…" : "");
+  if (!context) return clip(base, MODEL_TAG_MAX_LENGTH);
+  if (!base || base === context) return clip(context, MODEL_TAG_MAX_LENGTH);
+  const full = `${context} · ${base}`;
+  if (full.length <= MODEL_TAG_MAX_LENGTH) return full;
+  const prefix = `${context} · `;
+  const room = MODEL_TAG_MAX_LENGTH - prefix.length;
+  if (room <= 0) return clip(context, MODEL_TAG_MAX_LENGTH);
+  return `${prefix}${truncateTag(base, room, "…")}`;
+}
+
 export function buildModels(ids, provider, protocols, baseURL) {
   const result = {};
   for (const id of ids) {
@@ -88,18 +132,31 @@ export function buildModels(ids, provider, protocols, baseURL) {
     const efforts = (model.reasoning_options ?? [])
       .filter((option) => option.type === "effort")
       .flatMap((option) => option.values ?? []);
+    const floor = positiveContext(CONTEXT_FLOOR[id]);
+    const liveContext = positiveContext(model.limit?.context);
+    const rawContext = floor !== undefined ? Math.max(liveContext ?? 0, floor) : liveContext;
+    let limit;
+    let tag = "";
+    if (rawContext !== undefined) {
+      const normalized =
+        rawContext >= CONTEXT_NORMALIZED_LIMIT ? CONTEXT_NORMALIZED_LIMIT : rawContext;
+      limit = { output: 4096, ...model.limit, context: normalized };
+      const contextTag = rawContext < CONTEXT_NORMALIZED_LIMIT ? contextTagOf(rawContext) : "";
+      tag = mergeModelTag(contextTag, model.tag);
+    } else if (model.limit && typeof model.limit === "object") {
+      const { context: _ctx, ...rest } = model.limit;
+      if (Object.keys(rest).length) limit = rest;
+      tag = mergeModelTag("", model.tag);
+    } else {
+      tag = mergeModelTag("", model.tag);
+    }
     result[id] = {
       id,
       providerID: PROVIDER,
       name: model.name ?? id,
       api: { id, url: baseURL, npm: SDK[protocol] },
-      limit: {
-        output: 4096,
-        ...model.limit,
-        context: CONTEXT_FLOOR[id]
-          ? Math.max(model.limit?.context ?? 0, CONTEXT_FLOOR[id])
-          : model.limit?.context ?? 32768,
-      },
+      ...(limit ? { limit } : {}),
+      ...(tag ? { tag } : {}),
       capabilities: {
         temperature: model.temperature ?? true,
         reasoning: model.reasoning ?? false,
@@ -245,6 +302,7 @@ export function configModels(models) {
         name: model.name,
         provider: { npm: model.api.npm, api: model.api.url },
         limit: model.limit,
+        ...(model.tag ? { tag: model.tag } : {}),
         reasoning: model.capabilities.reasoning,
         tool_call: model.capabilities.toolcall,
         attachment: model.capabilities.attachment,

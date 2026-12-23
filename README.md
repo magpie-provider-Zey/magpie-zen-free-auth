@@ -1,4 +1,10 @@
+<div align="center">
+
+<img src="assets/icon.svg" width="112" alt="OpenCode Zen Free">
+
 # OpenCode Zen Free
+
+</div>
 
 OpenCode Zen's free models in magpie and OpenCode. Provider id:
 `opencode-zen-free`.
@@ -69,6 +75,14 @@ model that isn't free now gets a 404 naming the free ones; one made free
 since the last list is served after the list is asked again (at most once a
 minute). Availability and rate limits are set by Zen; the plugin has no
 remaining-quota data.
+
+Context windows follow Magpie's display rules: a real context of 1,000,000 or
+more is reported as exactly 1,000,000 (so the UI shows `1M`, never `1.0M` or
+`4.2M`); a context below 1M keeps its real value and gets a K tag such as
+`200K`, `259K` or `262K`; an existing tag is merged as `K · tag` and clipped
+safely to 16 characters. Unknown context values are omitted rather than
+guessed. Every successful JSON and SSE response rewrites its echoed `model`
+field to the requested public model id, including the final usage frame.
 
 ## Requests
 
@@ -145,6 +159,17 @@ still served from the same address meanwhile (#1661). From 0.1.31 the
 message says so, and asks for the agent and its version in an issue
 here, since such an agent's request still differs from OpenCode's
 somewhere. The status, error type and headers go as Zen sent them.
+
+When Zen answers `429 FreeUsageLimitError`, the plugin records a cooldown
+until the recovery time in Zen's headers (`Retry-After`, `retry-after-ms`,
+`x-ratelimit-reset`, `x-ratelimit-reset-requests`), or until the next
+00:00 UTC when none of them says. A reply without `Retry-After` gets one
+with the seconds left. While the cooldown is active, further requests are
+answered locally with a `429 FreeUsageLimitError` and `Retry-After` instead
+of asking Zen again; the first `200` reply or the cooldown's end clears it.
+The recovery timestamp is kept in the system temporary directory so a host
+restart keeps the cooldown; reading or writing that file failing changes
+nothing else.
 
 Now and then Zen closes a streamed Chat Completions reply before its
 `[DONE]`. When the reply has said something and no tool call of it is

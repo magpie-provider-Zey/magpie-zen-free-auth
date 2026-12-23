@@ -14,6 +14,12 @@ import {
 } from "./models.mjs";
 import { collapseResponse } from "./stream.mjs";
 import { guardToolResponse } from "./tool-response.mjs";
+import { normalizeServedModelResponse } from "./echo.mjs";
+import {
+  createCooldownGate,
+  limitUntilFromHeaders,
+  retryAfterSeconds,
+} from "./cooldown.mjs";
 
 // Zen's free models answer only at the inference API since mid-October
 // 2026: the same request OpenCode 1.19.0 sends answers 403 FreeTierError
@@ -545,7 +551,11 @@ export function statedDirectory(body, protocol) {
 export const LIMIT_NOTE =
   " (OpenCode Zen's free tier gives requests it doesn't take for OpenCode's own a small allowance a day, then this 429 until 00:00 UTC, while OpenCode itself can still be served from the same address. If OpenCode still works here, Zen is telling this agent's requests apart: report the agent and its version at https://github.com/magpie-community/plugins/issues.)";
 
-export async function limitSaid(response) {
+export async function limitSaid(response, cooldown) {
+  if (response.status === 200) {
+    cooldown?.clear();
+    return response;
+  }
   if (response.status !== 429) return response;
   const text = await response.text();
   const headers = new Headers(response.headers);
@@ -553,6 +563,17 @@ export async function limitSaid(response) {
   headers.delete("content-encoding");
   const as = (body) => new Response(body, { status: response.status, statusText: response.statusText, headers });
   if (!text.includes("FreeUsageLimitError")) return as(text);
+  // Keep Zen's body, status and headers; if its allowance is spent, remember
+  // when requests may go through again and give the client that time in
+  // Retry-After when Zen didn't say it itself.
+  let remaining;
+  if (cooldown) {
+    remaining = cooldown.noteLimit(response.headers).remainingSeconds;
+  } else {
+    const now = Date.now();
+    remaining = retryAfterSeconds(limitUntilFromHeaders(response.headers, now), now);
+  }
+  if (!headers.get("retry-after")?.trim()) headers.set("retry-after", String(remaining));
   let value;
   try {
     value = JSON.parse(text);
@@ -701,6 +722,11 @@ export function traceHeaders(session) {
 }
 
 async function server(_input, options = {}) {
+  const cooldown = createCooldownGate({
+    file: options.cooldownFile,
+    now: options.now,
+    persist: options.persistCooldown,
+  });
   const baseURL = httpURL(options.baseURL ?? DEFAULT_BASE);
   const catalogURL = httpURL(options.catalogURL ?? CATALOG);
   const docsURL = httpURL(options.docsURL ?? DOCS);
@@ -841,6 +867,8 @@ async function server(_input, options = {}) {
             const body = await request.json();
             if (!body || typeof body !== "object" || Array.isArray(body))
               throw new Error("Expected a JSON request object");
+            const blocked = cooldown.blockedResponse();
+            if (blocked) return blocked;
             if (
               !Object.hasOwn(known, body.model) &&
               (!listed || Date.now() - listedAt >= RELIST_AFTER)
@@ -914,10 +942,11 @@ async function server(_input, options = {}) {
               signal: request.signal,
               redirect: "error",
             });
-            const guarded = await guardToolResponse(await limitSaid(response), protocol, toolPolicy, {
+            const guarded = await guardToolResponse(await limitSaid(response, cooldown), protocol, toolPolicy, {
               endCutShort: streaming,
             });
-            return streaming ? guarded : collapseResponse(guarded, protocol);
+            const finalResponse = streaming ? guarded : await collapseResponse(guarded, protocol);
+            return normalizeServedModelResponse(finalResponse, model.id);
           },
         };
       },
