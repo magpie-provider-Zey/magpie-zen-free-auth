@@ -18,7 +18,7 @@
 - 回显：只改协议已知位置的 `model`；SSE 逐帧保留分隔符与换行；reasoning 双向桥接；chat 流补 `[DONE]` 并在见到 `[DONE]` 后停读。
 - 错误与脱敏：新增 `errors.mjs` 与 `redact.mjs`，非 2xx（429 除外）保留状态码并给稳定 code 与中文提示；错误文本脱敏。
 - 冷却：按凭据身份隔离，任何 2xx 清除；只有额度型 `FreeUsageLimitError` 才记冷却。
-- 离线兜底表同步为当前 Zen 列出的 10 个免费模型（chat 协议），上下文按 1M/K 规则构建。
+- 离线兜底表同步为当前 Zen 列出的 9 个免费模型（Muse Ember 1.1 Free 为 Responses 协议，其余 chat），上下文按 1M/K 规则构建。
 - 包元数据、README、CHANGELOG、NOTICE、PROVENANCE、ERROR-CODES、AGENTS、docs/protocol.md、registry-entry.json、scripts/check|doctor|probe-live.mjs 与离线测试。
 
 ## 声明

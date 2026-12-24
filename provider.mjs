@@ -17,7 +17,7 @@ import {
 import { collapseResponse } from "./stream.mjs";
 import { guardToolResponse } from "./tool-response.mjs";
 import { normalizeServedModelResponse } from "./echo.mjs";
-import { classifyErrorResponse } from "./errors.mjs";
+import { classifyErrorResponse, withErrorModel } from "./errors.mjs";
 import { createCooldownGate,
   limitUntilFromHeaders,
   retryAfterAgreesWith,
@@ -1057,7 +1057,7 @@ async function server(_input, options = {}) {
             if (!body || typeof body !== "object" || Array.isArray(body))
               throw new Error("Expected a JSON request object");
             const blocked = cooldown.blockedResponse();
-            if (blocked) return blocked;
+            if (blocked) return withErrorModel(blocked, apiIdOf(body.model));
             // known is keyed by public id. A caller may send the public id,
             // the raw id (alias) or the api.id of a renamed model; all of
             // them resolve to the same entry.
@@ -1081,12 +1081,19 @@ async function server(_input, options = {}) {
               return new Response(
                 JSON.stringify({
                   type: "error",
+                  model: name,
                   error: {
                     type: "not_found_error",
                     message: `Model ${name} is not available as an OpenCode Zen free model now. Free models: ${free || "none"}.`,
                   },
                 }),
-                { status: 404, headers: { "content-type": "application/json" } },
+                {
+                  status: 404,
+                  headers: {
+                    "content-type": "application/json",
+                    ...(name ? { "x-magpie-error-model": name } : {}),
+                  },
+                },
               );
             }
             if (model.api.npm !== SDK[protocol]) {
@@ -1182,7 +1189,8 @@ async function server(_input, options = {}) {
             const finalResponse = streaming
               ? guardStreamIdle(guarded, Number.isFinite(options.streamIdleMs) ? options.streamIdleMs : 300_000, protocol)
               : await collapseResponse(guarded, protocol);
-            return normalizeServedModelResponse(finalResponse, model.id);
+            const attributed = await withErrorModel(finalResponse, model.api.id);
+            return normalizeServedModelResponse(attributed, model.id);
           },
         };
       },

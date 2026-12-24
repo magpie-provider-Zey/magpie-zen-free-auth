@@ -229,13 +229,12 @@ export function buildModels(ids, provider, protocols, baseURL) {
 }
 
 // What each free model is asked at, from OpenCode's console docs
-// (services/site/src/docs/content/console/models.mdx) on 2026-12-03: used
-// for a listed model when the docs can't be read, so the catalog or the
-// docs being out of reach never leaves a listed free model out. Jev is a
-// SystemOne decision model, not one to chat with.
-// What each free model is asked at, from OpenCode's console docs and the live Zen list;
-// used for a listed model when the docs can't be read. Jev is a SystemOne decision
-// model, not one to chat with, so it is not listed here.
+// (services/site/src/docs/content/console/models.mdx) and the live Zen list;
+// used for a listed model when the docs can't be read. Jev is a SystemOne
+// decision model, not one to chat with, so it is not listed here.
+// Muse Ember 1.1 Free is served on the Responses endpoint and the catalog
+// carries its npm (@ai-sdk/openai); the live /models entry lists it under
+// `responses`, so a read failure must not fall back to chat for it.
 export const bootstrapProtocols = {
   "big-pickle": "chat",
   "mimo-v2.6-flash-free": "chat",
@@ -243,8 +242,7 @@ export const bootstrapProtocols = {
   "iceman-free": "chat",
   "nemotron-3.5-super-vl-free": "chat",
   "hy4-flash-free": "chat",
-  "subq-savant-1.4-free": "chat",
-  "muse-ember-1.1-free": "chat",
+  "muse-ember-1.1-free": "responses",
   "flint-v1.1-free": "chat",
   "nemotron-3.5-lightning-free": "chat"
 };
@@ -407,7 +405,7 @@ export const bootstrapProvider = {
       ]
     },
     "hy4-flash-free": {
-      "name": "Hy4 flash Free",
+      "name": "Hy4.1 flash Free",
       "cost": {
         "input": 0,
         "output": 0
@@ -434,39 +432,6 @@ export const bootstrapProvider = {
           "values": [
             "none",
             "high"
-          ]
-        }
-      ]
-    },
-    "subq-savant-1.4-free": {
-      "name": "SubQ Savant 1.4 Free",
-      "cost": {
-        "input": 0,
-        "output": 0
-      },
-      "limit": {
-        "context": 4194304,
-        "output": 4194304
-      },
-      "reasoning": true,
-      "tool_call": true,
-      "modalities": {
-        "input": [
-          "text",
-          "image",
-          "pdf"
-        ],
-        "output": [
-          "text"
-        ]
-      },
-      "reasoning_options": [
-        {
-          "type": "effort",
-          "values": [
-            "low",
-            "high",
-            "max"
           ]
         }
       ]

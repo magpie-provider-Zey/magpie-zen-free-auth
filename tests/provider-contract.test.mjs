@@ -47,10 +47,15 @@ test("default.server config 生成模型表并满足 1M / K tag / 显示名规�
   assert.equal(models["nemotron-3.5-super-vl-free"].limit.context, 1_000_000);
 });
 
-test("bootstrap 表是 10 个免费模型，全 chat 协议", () => {
+test("bootstrap 表是 9 个当前免费模型；muse 走 responses，其余 chat", () => {
   const ids = Object.keys(bootstrapProvider.models).sort();
-  assert.equal(ids.length, 10);
-  for (const id of ids) assert.equal(bootstrapProtocols[id], "chat", id);
+  assert.equal(ids.length, 9);
+  for (const id of ids) {
+    assert.equal(bootstrapProtocols[id], id === "muse-ember-1.1-free" ? "responses" : "chat", id);
+  }
+  // 已从 Zen 免费列表消失（目录 deprecated、上游 410 ModelDeprecated）的 subq 不再兜底
+  assert.ok(!Object.hasOwn(bootstrapProvider.models, "subq-savant-1.4-free"));
+  assert.ok(!Object.hasOwn(bootstrapProtocols, "subq-savant-1.4-free"));
   assert.ok(!Object.hasOwn(bootstrapProtocols, "jev-1.13-free"));
 });
 

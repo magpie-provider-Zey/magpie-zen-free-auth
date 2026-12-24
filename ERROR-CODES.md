@@ -17,11 +17,16 @@
 | 403（`FreeTierError`） | 403 | `permission_error` / `free_tier_refused` | 只接受 OpenCode 自己的请求 |
 | 403（其它） | 403 | `permission_error` / `forbidden` | 上游拒绝 |
 | 404 | 404 | `not_found_error` / `model_not_found` | 模型或端点不存在，刷新模型列表 |
+| 410（`ModelDeprecated`） | 410 | `not_found_error` / `model_deprecated` | 模型已被 Zen 下线，刷新模型列表 |
 | 426 | 426 | `upgrade_error` / `upgrade_required` | 客户端版本过旧 |
 | 其他 4xx | 原状态 | `invalid_request_error` / `upstream_4xx` | 上游拒绝本次请求 |
 | 5xx | 原状态 | `upstream_error` / `upstream_5xx` | 上游异常，可稍后重试 |
 | 429 `FreeUsageLimitError`（额度型） | 429 | 保留上游 error.type | 记冷却并补 `Retry-After`；冷却期内本地直接回 429 |
 | 429 非额度型 | 429 | 保留原样 | 只补 `Retry-After`，不冷却账号 |
+
+## 模型归属
+
+每个非 2xx 响应都带 `x-magpie-error-model` 头：实际发往上游的 raw id（本地 404 为请求的 id）。JSON 错误体顶层与 `error` 对象补 `model`（上游已有则不动）；非 JSON 错误体只加头。用于定位是哪个 id 导致的 403/404/410/429/5xx。
 
 ## 脱敏（`redact.mjs`）
 

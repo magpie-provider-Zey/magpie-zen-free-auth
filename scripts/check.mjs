@@ -37,7 +37,7 @@ const readme = read("README.md")
 if (!readme.includes("assets/icon.svg")) fail("README.md 未引用 assets/icon.svg")
 const stale = [/\b20\d\d-\d\d-\d\d\b/, /实测/, /测试通过/, /当前/, /待上游/]
 for (const re of stale) { const m = readme.match(re); if (m) fail(`README.md 含过期文案：${m[0]}`) }
-for (const id of ["big-pickle", "deepseek-v4.1-flash-1214", "iceman-free", "nemotron-3.5-super-vl-free", "hy4-flash-free", "subq-savant-1.4-free", "muse-ember-1.1-free", "flint-v1.1-free", "nemotron-3.5-lightning-free", "mimo-v2.6-flash-free"]) {
+for (const id of ["big-pickle", "deepseek-v4.1-flash-1214", "iceman-free", "nemotron-3.5-super-vl-free", "hy4-flash-free", "muse-ember-1.1-free", "flint-v1.1-free", "nemotron-3.5-lightning-free", "mimo-v2.6-flash-free"]) {
   if (!readme.includes(id)) fail(`README.md 模型表缺 ${id}`)
 }
 

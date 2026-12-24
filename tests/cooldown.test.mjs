@@ -300,7 +300,13 @@ test("429 without FreeUsageLimitError does not start a cooldown", async (t) => {
   const first = await chatRequest(fetch);
   assert.equal(first.status, 429);
   assert.equal(first.headers.get("retry-after"), null);
-  assert.equal(await first.text(), otherBody);
+  // 非 2xx 带出错的模型 id（头 + JSON 补 model），其余字段原样
+  assert.equal(first.headers.get("x-magpie-error-model"), "big-pickle");
+  const firstBody = await first.json();
+  assert.equal(firstBody.error.type, "RateLimitError");
+  assert.equal(firstBody.error.message, "slow down");
+  assert.equal(firstBody.model, "big-pickle");
+  assert.equal(firstBody.error.model, "big-pickle");
   const second = await chatRequest(fetch);
   assert.equal(second.status, 429);
   assert.equal(calls.length, 2);

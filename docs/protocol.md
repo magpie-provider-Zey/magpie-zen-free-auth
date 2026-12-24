@@ -44,7 +44,8 @@ OpenCode 的提示词以一段 `<env>` 结尾（`Working directory:` 行、`Work
 - 仅 `cost.input === 0 && cost.output === 0` 或 id 以 `-free` 结尾的模型提供；新 `-free` 模型无元数据时按 Chat Completions 提供。
 - 上下文：`>= 1,000,000` → `1_000_000`（无 tag）；`< 1M` 保留并写 `tag = Math.round(context/1000)+"K"`；`deepseek-v4.1-flash-1214`（raw `deepseek-v4.1-flash-free`）保底 258,624（`259K`）；tag 合并 ≤ 16 字；未知不写 `limit`。
 - 公开 id：`PUBLIC_IDS` 只收模型实验室指纹核定过的模型（如 `deepseek-v4.1-flash-free` → `deepseek-v4.1-flash-1214`）；没有指纹不改名。公开 id 去厂商前缀、带版本，`api.id` 留上游 raw id；请求可发公开 id、raw id 别名或 `api.id`，转发时 `body.model` 一律改回 raw。显示名须含公开 id 的字母数字串（`displayNameFor` 缺时补 `(公开 id)`），避免前端把 id 当小字追加。
-- 缓存：TTL 10 分钟；过期 single-flight；失败 last-good（标记 `Symbol.for("magpie.fellBack")`）不写缓存；从未成功用离线兜底表（10 个免费模型）。
+- 兜底协议表：9 个当前免费模型；`muse-ember-1.1-free` 是 `responses`（目录与实时 `/models` 均归 OpenAI Responses，`@ai-sdk/openai`），其余 `chat`。已下线的 `subq-savant-1.4-free`（目录 `deprecated`、上游 410 `ModelDeprecated`）不在兜底表里。`jev-1.13-free` 是 SystemOne 决策模型，不列。
+- 缓存：TTL 10 分钟；过期 single-flight；失败 last-good（标记 `Symbol.for("magpie.fellBack")`）不写缓存；从未成功用离线兜底表（9 个免费模型）。
 - `readRemote` 响应体上限 2 MiB。
 
 ## 回显、流式与超时
@@ -57,5 +58,6 @@ OpenCode 的提示词以一段 `<env>` 结尾（`Working directory:` 行、`Work
 ## 错误与冷却
 
 - 429 `FreeUsageLimitError` 且 message 含 `Free usage limit` / `usage limit` / `Free models work in OpenCode`（工具被拒等其他 429 不冷却） → 记冷却（`Retry-After` / `retry-after-ms` / `x-ratelimit-reset*` 超上限截到上限，默认 900 秒，可由 `options.maxCooldownMs` 或 `ZEN_FREE_MAX_COOLDOWN_MS` 调整；缺省下一个 00:00 UTC）；冷却期内本地 429 + `Retry-After`；任何 2xx 清除。
-- 非 2xx（429 除外）：401 `unauthorized`、402 `payment_required`、403 `forbidden`（`FreeTierError` → `free_tier_refused`）、404 `model_not_found`、426 `upgrade_required`、5xx `upstream_5xx`；保留原状态码，OpenAI 形状错误体，脱敏上游消息截断 200 字。
+- 非 2xx（429 除外）：401 `unauthorized`、402 `payment_required`、403 `forbidden`（`FreeTierError` → `free_tier_refused`）、404 `model_not_found`、410 `model_deprecated`、426 `upgrade_required`、5xx `upstream_5xx`；保留原状态码，OpenAI 形状错误体，脱敏上游消息截断 200 字。
+- 模型归属：每个非 2xx（含本地 404、冷却期本地 429）带 `x-magpie-error-model` 头（发往上游的 raw id），JSON 错误体顶层与 `error` 对象补 `model`（上游已有不动）。
 - 冷却状态文件：系统临时目录，`{ until, entries: { <身份>: until } }`，兼容旧 `{ until }` 与纯数字。

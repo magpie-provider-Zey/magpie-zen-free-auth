@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## 0.1.36-local.20261224-r4 — 2026-12-24 模型 id 与过时能力位排查
+
+全插件模型 id 映射 / 过时探测结论排查（OfficeAce 429 同类问题）。公开 id 与发往上游的 raw id 映射本身正确（唯一映射 `deepseek-v4.1-flash-1214` → `deepseek-v4.1-flash-free`，3426 实发公开 id 与 raw 别名都 200）；修掉的是离线兜底表与错误归属：
+
+- 兜底表去掉 `subq-savant-1.4-free`：OpenCode 目录标 `status: deprecated`，Zen `/models` 已不列它，直发上游 410 `ModelDeprecated`；读不到目录时原先把一个已下线模型当免费模型提供。兜底表 10 → 9 个。
+- `muse-ember-1.1-free` 兜底协议 `chat` → `responses`：Zen 实时 `/models` 的 `recommended_api` / `api` 与 OpenCode 目录 `provider.npm`（`@ai-sdk/openai`）都是 Responses，文档表也写 `responses`；原先只在文档可达时对，文档读不到就按 chat 发。实时目录命中的模型本来就走 `responses`（未改）。
+- 兜底显示名 `Hy4 flash Free` → `Hy4.1 flash Free`，与实时目录 / 目录 / 文档一致（公开 id 不变）。
+- 模型归属：`errors.mjs` 新增 `withErrorModel`，每个非 2xx（含本地未知名 404、冷却期本地 429、429 非额度型）带 `x-magpie-error-model` 头（实际发往上游的 raw id），JSON 错误体顶层与 `error` 对象补 `model`（上游已有不动），非 JSON 只加头；410 `ModelDeprecated` 归类为 `not_found_error` / `model_deprecated`（保留 410）。
+- 测试：`tests/errors.test.mjs` 增 410、归属与插件入口（公开 id → raw、410、403 RegionError、非额度 429、冷却本地 429、本地 404）；`tests/cooldown.test.mjs` 非额度 429 断言改为 JSON 比较并验归属；`tests/provider-contract.test.mjs` 兜底表断言改 9 个 + muse responses + subq 不在表；`scripts/check.mjs` 去掉 subq 的 README 断言。
+- 文档：README 兜底表、ERROR-CODES、docs/protocol.md、NOTICE、AGENTS；版本 `0.1.36-local.20261224-r4`。
+
+验证：`node --test` 70/70；`node scripts/check.mjs` CHECK_OK；`node scripts/doctor.mjs` ok。
+
+未验证：muse-ember-1.1-free 与 jev-1.13-free 在本机出口属地区受控（直发上游 403 `RegionError`，本机区域不可用，不是 id 映射问题）；其余 8 个兜底模型直发上游在本次探测时撞到免费额度 429（同日 3426 实发 deepseek 公开 id 与 raw 别名非流式/流式 200）。
+
 ## 0.1.36-local.20261223-r3 — 2026-12-23 冷却上限、父会话头转发、无参数工具 schema
 
 - 冷却上限：`cooldown.mjs` 新增 `configuredMaxCooldownMs`（默认 15 分钟 `DEFAULT_MAX_COOLDOWN_MS`，可用 `options.maxCooldownMs` 或环境变量 `ZEN_FREE_MAX_COOLDOWN_MS` 覆盖，单位毫秒）；`cooldownUntilFromHeaders` / `limitUntilFromHeaders` 把超出上限的响应头时间截到 `now + cap`，缺省 00:00 UTC 分支不变；`limitSaid` 对额度型 429 校验回给宿主的 `Retry-After` 与写盘值一致（超上限或与更具体的 `retry-after-ms` 不一致时写成截断后的秒数，一致或无法解析时原样透传），非 429 原样返回，非额度型 429 仅在缺 `Retry-After` 时按全部响应头补提示且不截断、不落盘。

@@ -44,13 +44,12 @@
 | `deepseek-v4.1-flash-1214` | DeepSeek V4.1 Flash 1214 | 258,624 | `259K` | 文本 + 图片 · 思考（low / high / max） |
 | `iceman-free` | Iceman Free | 262,144 | `262K` | 文本 · 思考 |
 | `nemotron-3.5-super-vl-free` | Nemotron 3.5 Super VL Free | 1M | — | 文本 + 图片 · 思考（多档） |
-| `hy4-flash-free` | Hy4 flash Free | 1M | — | 文本 + 图片 · 思考（none / high） |
-| `subq-savant-1.4-free` | SubQ Savant 1.4 Free | 1M | — | 文本 + 图/pdf · 思考（low / high / max） |
-| `muse-ember-1.1-free` | Muse Ember 1.1 Free | 1M | — | 文本 + 图/视/pdf · 思考（多档） |
+| `hy4-flash-free` | Hy4.1 flash Free | 1M | — | 文本 + 图片 · 思考（none / high） |
+| `muse-ember-1.1-free` | Muse Ember 1.1 Free | 1M | — | 文本 + 图/视/pdf · 思考（多档）；原生 Responses 协议 |
 | `flint-v1.1-free` | Flint V1.1 Free | 262,144 | `262K` | 文本 · 思考 |
 | `nemotron-3.5-lightning-free` | Nemotron 3.5 Lightning Free | 262,144 | `262K` | 文本 · 思考 |
 
-目录以实时发现为准，兜底表只在读不到时用。Zen 列出的 `-free` 新模型即使目录与文档还没描述也会先以 Chat Completions 提供。已下线（retired）与 SystemOne 模型不列出。请求不是免费模型的 id 回 404 并列出可用免费模型；刚转免费的模型会先重查一次目录再服务（最多每分钟一次）。
+目录以实时发现为准，兜底表只在读不到时用。Zen 列出的 `-free` 新模型即使目录与文档还没描述也会先以 Chat Completions 提供。已下线（retired）与 SystemOne 模型不列出。请求不是免费模型的 id 回 404 并列出可用免费模型；刚转免费的模型会先重查一次目录再服务（最多每分钟一次）。Muse Ember 1.1 Free 在 Zen 的实时目录里归 `responses`，插件按 Responses 协议发它。
 
 ### 上下文与 tag
 
@@ -73,7 +72,7 @@ Zen 回 `429 FreeUsageLimitError` 且消息像额度耗尽时，插件按响应�
 
 ## 错误分类
 
-完整表见 [ERROR-CODES.md](ERROR-CODES.md)。要点：401 `unauthorized`、402 `payment_required`、403 `forbidden`（`FreeTierError` 时 `free_tier_refused`）、404 `model_not_found`、426 `upgrade_required`、5xx `upstream_5xx`、超时 `upstream_timeout` / `stream_idle_timeout`。非 2xx（429 除外）保留原状态码，改写为 OpenAI 形状错误体，附中文提示与脱敏后的上游消息（截断 200 字）。错误与日志经 `redactText` 脱敏（Bearer / JWT / 凭据键值 / 手机号）。
+完整表见 [ERROR-CODES.md](ERROR-CODES.md)。要点：401 `unauthorized`、402 `payment_required`、403 `forbidden`（`FreeTierError` 时 `free_tier_refused`）、404 `model_not_found`、410 `model_deprecated`、426 `upgrade_required`、5xx `upstream_5xx`、超时 `upstream_timeout` / `stream_idle_timeout`。非 2xx（429 除外）保留原状态码，改写为 OpenAI 形状错误体，附中文提示与脱敏后的上游消息（截断 200 字）。错误与日志经 `redactText` 脱敏（Bearer / JWT / 凭据键值 / 手机号）。每个非 2xx（含本地 404 与冷却期 429）都带 `x-magpie-error-model` 响应头（实际发往上游的 raw id；本地 404 为请求的 id），JSON 错误体顶层与 `error` 对象补 `model`（上游已有不动）。
 
 ## 工具策略
 
